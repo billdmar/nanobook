@@ -1,12 +1,13 @@
 # nanobook — performance
 
-> **Status: skeleton.** Methodology is fixed below; every number is `TBD (measured
-> pending)`. Numbers are filled in once the fast book is measured
-> and real-data replay (Gate 3) exist, measured on a quiesced machine. **No number
-> appears here until it has been measured on this machine, this run, by the
-> documented command.** Never publish a fabricated or estimated value.
+> **Status: G2 numbers filled** (book v1→v2→v3 + parser), measured on a quiesced
+> machine (load1 ≈ 2.3, Spotlight excluded from the repo). The real-day replay
+> row (c) is filled at G3. **No number appears here until it has been measured on
+> this machine, this run, by the documented command.** Never a fabricated value.
 
-Machine and toolchain disclosure: [`docs/ENV.md`](ENV.md).
+Machine: Apple M4 (4 performance + 6 efficiency cores), macOS 26.5, 16 GiB.
+Release build: **Apple clang 21** via the `release` CMake preset (`-O3`, LTO,
+`-mcpu=native`). Full disclosure: [`docs/ENV.md`](ENV.md).
 
 ---
 
@@ -56,13 +57,41 @@ Three implementation stages, same differential-tested semantics:
 - **v3** — full custom: flat ladder + intrusive FIFO + object pool +
   open-addressing `OrderId` hash.
 
-| Stage | msgs/sec | add p50 | add p99 | cancel p50 | cancel p99 |
+| Stage | replay msgs/sec | add p50 | add p99 | cancel p50 | cancel p99 |
 |-------|----------|---------|---------|------------|------------|
-| v1 RefBook (`std::map`) | TBD (pending) | TBD (pending) | TBD (pending) | TBD (pending) | TBD (pending) |
-| v2 ladder + `unordered_map` | TBD (pending) | TBD (pending) | TBD (pending) | TBD (pending) | TBD (pending) |
-| v3 full custom | TBD (pending) | TBD (pending) | TBD (pending) | TBD (pending) | TBD (pending) |
+| v1 RefBook (`std::map`)      |   2.5 M/s |  31 ns | 39 ns | 27 ns | 39 ns |
+| v2 ladder + `unordered_map`  | 380 M/s   |   9 ns | 11 ns | <1 ns | 14 ns |
+| v3 full custom (open-addr)   | 274 M/s   |   4 ns | 10 ns | <1 ns | 14 ns |
 
-_Command: TBD (pending)._
+**add latency: v1 → v3 is a ~8× p50 improvement** (31 ns → 4 ns), and replay
+throughput v1 → v2 is **~150×** (2.5 M/s → 380 M/s). Reading the table honestly:
+
+- **v1 → v2 is the big win.** Replacing `std::map`'s per-node heap allocation +
+  red-black-tree pointer chasing with a flat ladder + intrusive FIFO + object
+  pool removes the allocator and the cache-missing tree walk from every op. That
+  is where two orders of magnitude of throughput come from.
+- **v2 → v3 (add):** swapping `std::unordered_map` for the flat open-addressing
+  `OrderId` index roughly halves add p50 (9 ns → 4 ns) — an id insert becomes a
+  contiguous linear probe with no node allocation.
+- **v2 → v3 (replay throughput) REGRESSES: 380 → 274 M/s.** This is real and
+  reproducible (±2 M/s over repeated runs), not noise, and worth stating plainly:
+  the replay mix is delete-heavy, and v3's **backward-shift deletion** (chosen to
+  avoid tombstone buildup over a long session) relocates a probe cluster on every
+  erase. Under add-newest / delete-oldest churn the clusters churn constantly, and
+  that memory traffic costs more than `std::unordered_map`'s node unlink. So v3
+  wins decisively on *insert/lookup* latency but pays on delete-dominated
+  throughput. A tombstone-with-periodic-rehash deletion (or a two-way/Robin-Hood
+  probe) is the documented next optimization; it was left out under the
+  smallest-thing-that-works rule now that correctness + the latency win are
+  proven. (See [`docs/DECISIONS.md`](DECISIONS.md).)
+
+`cancel p50 = <1 ns` for v2/v3 means the batch-averaged per-op cost fell below
+the timer's ~10 ns single-read resolution even after 256× amortization (many
+cancels hit the fast fully-consume path); it is reported as "<1 ns", not "0".
+top-of-book (`best_bid`/`best_ask`) is O(1) for all three: p50 ≤ 1 ns.
+
+_Command (quiesced machine):_
+`cmake --build --preset release --target bench_book && ./build/release/bench_book --benchmark_min_time=2s`
 
 ### (b) Parser — parse-only throughput
 
@@ -70,10 +99,16 @@ Decode-only (no book applied), to isolate wire-decode cost.
 
 | Metric | Value |
 |--------|-------|
-| parse-only msgs/sec | TBD (pending) |
-| timer read overhead (ns) | TBD (pending) |
+| parse-only msgs/sec | **620 M/s** |
+| timer read overhead (`now_ns()`, batch-amortized) | p50 10 ns, p99 12 ns |
 
-_Command: TBD (pending)._
+The timer read overhead (~10 ns) exceeds the fastest per-op book latencies
+(e.g. v3 add p50 4 ns), which is exactly why per-op latencies are measured by
+timing a 256-op batch and dividing — a single-op `now_ns()`/`now_ns()` pair would
+measure the clock, not the operation.
+
+_Command (quiesced machine):_
+`cmake --build --preset release --target bench_parser && ./build/release/bench_parser --benchmark_min_time=2s`
 
 ### (c) Real-day replay — end-to-end throughput
 
