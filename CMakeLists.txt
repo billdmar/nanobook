@@ -1,0 +1,114 @@
+cmake_minimum_required(VERSION 3.22)
+project(nanobook LANGUAGES CXX)
+
+# ---------------------------------------------------------------------------
+# nanobook — C++20 NASDAQ ITCH 5.0 limit order book + matching engine.
+# Single source of truth for the build. New source and test files just
+# need to land in their directory; the guarded blocks below
+# pick them up automatically on the next configure.
+# ---------------------------------------------------------------------------
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(CheckCXXCompilerFlag)
+include(FetchContent)
+
+# --- Options (driven by CMakePresets.json) ---------------------------------
+option(NANOBOOK_ENABLE_LTO   "Enable link-time optimization (release)"        OFF)
+option(NANOBOOK_NATIVE_ARCH  "Tune for the host CPU (-mcpu/-march native)"    OFF)
+option(NANOBOOK_BUILD_FUZZER "Build the libFuzzer targets (needs LLVM clang)" OFF)
+option(NANOBOOK_COVERAGE     "Instrument for llvm-cov coverage"               OFF)
+
+# --- Strict warnings: applied ONLY to our targets, never to fetched deps ----
+add_library(nanobook_warnings INTERFACE)
+target_compile_options(nanobook_warnings INTERFACE
+  -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Wsign-conversion)
+
+# --- Host-CPU tuning: probe the right flag for this arch/compiler -----------
+add_library(nanobook_arch INTERFACE)
+if(NANOBOOK_NATIVE_ARCH)
+  check_cxx_compiler_flag("-mcpu=native" NB_HAS_MCPU_NATIVE)
+  check_cxx_compiler_flag("-march=native" NB_HAS_MARCH_NATIVE)
+  if(NB_HAS_MCPU_NATIVE)          # Apple Silicon / ARM
+    target_compile_options(nanobook_arch INTERFACE -mcpu=native)
+  elseif(NB_HAS_MARCH_NATIVE)     # x86 (CI runners)
+    target_compile_options(nanobook_arch INTERFACE -march=native)
+  endif()
+endif()
+
+# --- Coverage instrumentation (llvm-cov) ------------------------------------
+if(NANOBOOK_COVERAGE)
+  add_compile_options(-fprofile-instr-generate -fcoverage-mapping -O0 -g)
+  add_link_options(-fprofile-instr-generate -fcoverage-mapping)
+endif()
+
+# --- Common convenience interface: include path + warnings + arch -----------
+add_library(nanobook_common INTERFACE)
+target_include_directories(nanobook_common INTERFACE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(nanobook_common INTERFACE nanobook_warnings nanobook_arch)
+if(NANOBOOK_ENABLE_LTO)
+  set_property(TARGET nanobook_common PROPERTY INTERFACE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
+
+# --- Third-party deps: FetchContent only (no Boost/Abseil/folly) ------------
+enable_testing()
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(googletest
+  GIT_REPOSITORY https://github.com/google/googletest.git
+  GIT_TAG v1.15.2)
+FetchContent_Declare(benchmark
+  GIT_REPOSITORY https://github.com/google/benchmark.git
+  GIT_TAG v1.9.0)
+FetchContent_MakeAvailable(googletest benchmark)
+
+include(GoogleTest)
+
+# Register a gtest executable if its source file exists yet.
+# New files are picked up automatically on the next configure.
+function(nanobook_add_test name)
+  set(src "${CMAKE_SOURCE_DIR}/tests/${name}.cpp")
+  if(EXISTS "${src}")
+    add_executable(${name} "${src}")
+    target_link_libraries(${name} PRIVATE nanobook_common GTest::gtest_main)
+    gtest_discover_tests(${name})
+  endif()
+endfunction()
+
+# --- Smoke test: guarantees a green build/CI from commit one ----------------
+add_executable(smoke_test tests/smoke_test.cpp)
+target_link_libraries(smoke_test PRIVATE nanobook_common GTest::gtest_main)
+gtest_discover_tests(smoke_test)
+
+# --- Wave-1+ test targets (built once their source lands) -------------------
+nanobook_add_test(test_common)
+nanobook_add_test(test_parser)
+nanobook_add_test(test_engine)
+nanobook_add_test(test_differential)
+nanobook_add_test(test_determinism)
+
+# --- Apps (built once their entry point lands) ------------------------------
+if(EXISTS "${CMAKE_SOURCE_DIR}/apps/replay/main.cpp")
+  add_executable(nanobook-replay apps/replay/main.cpp)
+  target_link_libraries(nanobook-replay PRIVATE nanobook_common)
+endif()
+
+foreach(bench bench_parser bench_book)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/apps/bench/${bench}.cpp")
+    add_executable(${bench} apps/bench/${bench}.cpp)
+    target_link_libraries(${bench} PRIVATE nanobook_common benchmark::benchmark)
+  endif()
+endforeach()
+
+# --- Fuzz targets (fuzz preset only; needs LLVM clang + libFuzzer) ----------
+if(NANOBOOK_BUILD_FUZZER AND EXISTS "${CMAKE_SOURCE_DIR}/fuzz/fuzz_parser.cpp")
+  add_executable(fuzz_parser fuzz/fuzz_parser.cpp)
+  target_link_libraries(fuzz_parser PRIVATE nanobook_common)
+  target_compile_options(fuzz_parser PRIVATE -fsanitize=fuzzer,address,undefined)
+  target_link_options(fuzz_parser PRIVATE -fsanitize=fuzzer,address,undefined)
+endif()

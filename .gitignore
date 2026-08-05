@@ -1,0 +1,17 @@
+# Build output
+build/
+out/
+
+
+# Real market data — never redistribute; synthetic + golden fixtures live in git instead
+data/*.itch50
+data/*.itch
+data/*.NASDAQ_ITCH50
+data/*.gz
+!data/golden/
+
+# Editor / OS cruft
+.DS_Store
+*.swp
+compile_commands.json
+.cache/
