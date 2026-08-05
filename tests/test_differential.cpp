@@ -31,6 +31,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <random>
 #include <sstream>
@@ -270,9 +271,18 @@ class PropertyDriver {
     Quantity qty;
   };
 
+  // A uniform value in [lo, hi], returned in the caller's requested type. Keeps
+  // every random draw explicitly typed so no implicit narrowing (gcc
+  // -Wconversion) survives; the modulo bias is irrelevant for a property fuzzer.
+  template <class T>
+  T pick(T lo, T hi) {
+    const std::uint64_t span = static_cast<std::uint64_t>(hi - lo) + 1;
+    return static_cast<T>(lo + static_cast<T>(dist_(rng_) % span));
+  }
+
   void step() {
     // Bias toward adds when the book is small so it grows; otherwise mix.
-    const int roll = dist_(rng_) % 100;
+    const int roll = pick<int>(0, 99);
     if (live_.empty() || roll < 45) {
       do_add();
     } else if (roll < 65) {
@@ -295,8 +305,8 @@ class PropertyDriver {
     // by construction because adds are just insertions. The generator does not
     // model matching (ITCH feeds carry explicit executions), so we allow any
     // price and rely on quantity accounting for correctness.
-    const Price price = 10000 + static_cast<Price>(dist_(rng_) % 2000);
-    const Quantity qty = 1 + (dist_(rng_) % 500);
+    const Price price = pick<Price>(10000, 11999);
+    const Quantity qty = pick<Quantity>(1, 500);
     book_.add(id, side, price, qty);
     live_[id] = Live{side, price, qty};
     gross_added_ += qty;
@@ -306,7 +316,7 @@ class PropertyDriver {
     OrderId id = pick_live();
     if (id == kInvalidOrderId) return;
     Live& l = live_[id];
-    const Quantity q = 1 + (dist_(rng_) % l.qty);
+    const Quantity q = pick<Quantity>(1, l.qty);
     book_.execute(id, q);
     gross_removed_ += q;
     apply_reduction(id, q);
@@ -316,7 +326,7 @@ class PropertyDriver {
     OrderId id = pick_live();
     if (id == kInvalidOrderId) return;
     Live& l = live_[id];
-    const Quantity q = 1 + (dist_(rng_) % l.qty);
+    const Quantity q = pick<Quantity>(1, l.qty);
     book_.cancel(id, q);
     gross_removed_ += q;
     apply_reduction(id, q);
@@ -336,8 +346,8 @@ class PropertyDriver {
     if (old_id == kInvalidOrderId) return;
     const Live old = live_[old_id];
     const OrderId new_id = next_id_++;
-    const Price price = 10000 + static_cast<Price>(dist_(rng_) % 2000);
-    const Quantity qty = 1 + (dist_(rng_) % 500);
+    const Price price = pick<Price>(10000, 11999);
+    const Quantity qty = pick<Quantity>(1, 500);
     book_.replace(old_id, new_id, price, qty);
     // Replace = remove all of old (its remaining shares leave), add new fresh.
     gross_removed_ += old.qty;
@@ -359,7 +369,9 @@ class PropertyDriver {
   OrderId pick_live() {
     if (live_.empty()) return kInvalidOrderId;
     auto it = live_.begin();
-    std::advance(it, static_cast<long>(dist_(rng_) % live_.size()));
+    const auto steps = static_cast<std::iterator_traits<decltype(it)>::difference_type>(
+        dist_(rng_) % live_.size());
+    std::advance(it, steps);
     return it->first;
   }
 
@@ -373,8 +385,14 @@ class PropertyDriver {
   void check_never_crossed() const {
     const Price bb = book_.best_bid();
     const Price ba = book_.best_ask();
-    if (bb != kInvalidPrice) EXPECT_GE(bb, 0);
-    if (ba != kInvalidPrice) EXPECT_GE(ba, 0);
+    // Braces: EXPECT_GE expands to an if/else, so a bare `if (...) EXPECT_GE`
+    // triggers gcc -Wdangling-else. Explicit braces make the nesting unambiguous.
+    if (bb != kInvalidPrice) {
+      EXPECT_GE(bb, 0);
+    }
+    if (ba != kInvalidPrice) {
+      EXPECT_GE(ba, 0);
+    }
   }
 
   // INVARIANT: quantity conservation — the total shares resting in the book
@@ -403,7 +421,8 @@ TEST(Property, InvariantsHoldOverManySeeds) {
   constexpr std::size_t kOpsPerSeed = 20'000;
   std::uint64_t total_ops = 0;
   for (int s = 0; s < kSeeds; ++s) {
-    const std::uint64_t seed = 0x9E3779B97F4A7C15ULL * static_cast<std::uint64_t>(s + 1);
+    const std::uint64_t seed =
+        0x9E3779B97F4A7C15ULL * (static_cast<std::uint64_t>(s) + 1);
     PropertyDriver d1(seed);
     PropertyDriver d2(seed);
     const std::uint64_t h1 = d1.run(kOpsPerSeed);
