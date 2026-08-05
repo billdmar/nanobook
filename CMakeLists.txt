@@ -104,6 +104,12 @@ nanobook_add_test(test_parser)
 nanobook_add_test(test_engine)
 nanobook_add_test(test_differential)
 nanobook_add_test(test_determinism)
+nanobook_add_test(test_zero_alloc)
+# The fast OrderBook (src/book) now exists, so switch on the real zero-alloc
+# assertion in test_zero_alloc (SA-verify gated it behind this macro).
+if(TARGET test_zero_alloc)
+  target_compile_definitions(test_zero_alloc PRIVATE NANOBOOK_HAVE_FAST_BOOK)
+endif()
 
 # --- Apps (built once their entry point lands) ------------------------------
 if(EXISTS "${CMAKE_SOURCE_DIR}/apps/replay/main.cpp")

@@ -20,6 +20,7 @@
 // See docs/DECISIONS.md for how that reconciliation was reached.
 // ===========================================================================
 #include "book/book_api.h"
+#include "book/order_book.h"  // the fast book under test (G2 lockstep)
 #include "common/types.h"
 #include "itch/itch_events.h"
 #include "itch/parser.h"
@@ -431,6 +432,157 @@ TEST(Property, InvariantsHoldOverManySeeds) {
     total_ops += kOpsPerSeed;
   }
   EXPECT_GE(total_ops, 1'000'000u) << "differential coverage must be >= 1M messages";
+}
+
+// =========================================================================
+// 3. LOCKSTEP fast-vs-reference differential (G2) — the fast-book proof
+// =========================================================================
+// Drive an IDENTICAL, lifecycle-valid op stream into both RefBook (oracle) and
+// the fast OrderBook, and after every op compare best_bid/best_ask and the
+// touched level's quantity; at the end compare the full book_hash. >= 1M ops x
+// 20 seeds. Any divergence means the fast book is wrong (never the reference).
+class LockstepDriver {
+ public:
+  explicit LockstepDriver(std::uint64_t seed) : rng_(seed) {}
+
+  // Fails the test (ASSERT, aborts this run) on any divergence. Returns void
+  // because gtest's ASSERT_* expands to a bare `return;` on failure.
+  void run(std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) {
+      step();
+      // Top-of-book must agree after every single mutation.
+      ASSERT_EQ(ref_.best_bid(), fast_.best_bid()) << "best_bid diverged at op " << i;
+      ASSERT_EQ(ref_.best_ask(), fast_.best_ask()) << "best_ask diverged at op " << i;
+      if (last_touched_valid_) {
+        ASSERT_EQ(ref_.level_qty(last_side_, last_price_),
+                  fast_.level_qty(last_side_, last_price_))
+            << "level_qty diverged at op " << i << " for price " << last_price_;
+      }
+    }
+    ASSERT_EQ(ref_.book_hash(), fast_.book_hash()) << "final book_hash diverged";
+  }
+
+ private:
+  struct Live {
+    Side side;
+    Price price;
+    Quantity qty;
+  };
+
+  template <class T>
+  T pick(T lo, T hi) {
+    const std::uint64_t span = static_cast<std::uint64_t>(hi - lo) + 1;
+    return static_cast<T>(lo + static_cast<T>(dist_(rng_) % span));
+  }
+
+  void note_touch(Side side, Price price) {
+    last_side_ = side;
+    last_price_ = price;
+    last_touched_valid_ = true;
+  }
+
+  void step() {
+    last_touched_valid_ = false;
+    const int roll = pick<int>(0, 99);
+    if (live_.empty() || roll < 45) {
+      do_add();
+    } else if (roll < 65) {
+      do_reduce(/*execute=*/true);
+    } else if (roll < 82) {
+      do_reduce(/*execute=*/false);
+    } else if (roll < 92) {
+      do_delete();
+    } else {
+      do_replace();
+    }
+  }
+
+  void do_add() {
+    const OrderId id = next_id_++;
+    const Side side = (dist_(rng_) & 1) ? Side::Buy : Side::Sell;
+    const Price price = pick<Price>(9000, 13000);  // spans wide enough to force ladder growth
+    const Quantity qty = pick<Quantity>(1, 500);
+    ref_.add(id, side, price, qty);
+    fast_.add(id, side, price, qty);
+    live_[id] = Live{side, price, qty};
+    note_touch(side, price);
+  }
+
+  void do_reduce(bool execute) {
+    const OrderId id = pick_live();
+    if (id == kInvalidOrderId) return;
+    Live& l = live_[id];
+    const Quantity q = pick<Quantity>(1, l.qty);
+    if (execute) {
+      ref_.execute(id, q);
+      fast_.execute(id, q);
+    } else {
+      ref_.cancel(id, q);
+      fast_.cancel(id, q);
+    }
+    note_touch(l.side, l.price);
+    if (q >= l.qty) {
+      live_.erase(id);
+    } else {
+      l.qty -= q;
+    }
+  }
+
+  void do_delete() {
+    const OrderId id = pick_live();
+    if (id == kInvalidOrderId) return;
+    const Live l = live_[id];
+    ref_.cancel(id, l.qty);
+    fast_.cancel(id, l.qty);
+    note_touch(l.side, l.price);
+    live_.erase(id);
+  }
+
+  void do_replace() {
+    const OrderId old_id = pick_live();
+    if (old_id == kInvalidOrderId) return;
+    const Live old = live_[old_id];
+    const OrderId new_id = next_id_++;
+    const Price price = pick<Price>(9000, 13000);
+    const Quantity qty = pick<Quantity>(1, 500);
+    ref_.replace(old_id, new_id, price, qty);
+    fast_.replace(old_id, new_id, price, qty);
+    live_.erase(old_id);
+    live_[new_id] = Live{old.side, price, qty};
+    note_touch(price < old.price ? old.side : old.side, price);  // touched new level
+  }
+
+  OrderId pick_live() {
+    if (live_.empty()) return kInvalidOrderId;
+    auto it = live_.begin();
+    const auto steps = static_cast<std::iterator_traits<decltype(it)>::difference_type>(
+        dist_(rng_) % live_.size());
+    std::advance(it, steps);
+    return it->first;
+  }
+
+  RefBook ref_;
+  OrderBook fast_;
+  std::unordered_map<OrderId, Live> live_;
+  std::mt19937_64 rng_;
+  std::uniform_int_distribution<std::uint64_t> dist_{0, (std::uint64_t{1} << 40)};
+  OrderId next_id_ = 1;
+  Side last_side_ = Side::Buy;
+  Price last_price_ = kInvalidPrice;
+  bool last_touched_valid_ = false;
+};
+
+TEST(Lockstep, FastBookMatchesReferenceOverManySeeds) {
+  constexpr int kSeeds = 20;
+  constexpr std::size_t kOpsPerSeed = 50'000;  // 20 x 50k = 1M lockstep ops
+  std::uint64_t total = 0;
+  for (int s = 0; s < kSeeds; ++s) {
+    const std::uint64_t seed = 0xD1B54A32D192ED03ULL * (static_cast<std::uint64_t>(s) + 1);
+    LockstepDriver d(seed);
+    d.run(kOpsPerSeed);
+    total += kOpsPerSeed;
+  }
+  EXPECT_GE(total, 1'000'000u) << "lockstep coverage must be >= 1M messages";
 }
 
 }  // namespace

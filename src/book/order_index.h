@@ -1,0 +1,119 @@
+// ===========================================================================
+// order_index.h — open-addressing hash map OrderId -> NodeIndex.
+//
+// cancel/execute/replace name an order by id, so the book needs a fast id->node
+// lookup. std::unordered_map would heap-allocate a node per entry and chase
+// pointers across cache lines; instead we use a flat, power-of-2, linear-probe
+// table living in one contiguous array (one allocation on the cold path).
+//
+// Why open addressing + linear probe: on a hit the probe walks contiguous slots
+// (cache-line friendly), and there is zero per-entry allocation. Why splitmix64
+// on the key first: raw ITCH order reference numbers are dense and nearly
+// sequential, which would collide catastrophically under a bare `id & mask`;
+// splitmix64 (hash.h) avalanches them into a uniform slot spread.
+//
+// Deletion uses backward-shift (Robin-Hood-style) rather than tombstones, so the
+// table never fills with dead markers over a long trading day of cancels.
+// ===========================================================================
+#ifndef NANOBOOK_BOOK_ORDER_INDEX_H
+#define NANOBOOK_BOOK_ORDER_INDEX_H
+
+#include "book/order_pool.h"
+#include "common/hash.h"
+#include "common/types.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace nanobook {
+
+class OrderIndex {
+ public:
+  /// `capacity_hint` = expected max live orders; the table is sized to the next
+  /// power of two above 2x that, keeping the load factor under ~0.5 for short
+  /// probe chains. Sized once here (cold path); never rehashes on the hot path.
+  explicit OrderIndex(std::size_t capacity_hint) {
+    std::size_t cap = 16;
+    while (cap < capacity_hint * 2) cap <<= 1;
+    slots_.assign(cap, Slot{});
+    mask_ = cap - 1;
+  }
+
+  /// Insert or overwrite the node index for `id`.
+  void put(OrderId id, NodeIndex node) noexcept {
+    std::size_t i = slot_of(id);
+    while (slots_[i].used && slots_[i].id != id) i = (i + 1) & mask_;
+    if (!slots_[i].used) {
+      slots_[i].used = true;
+      slots_[i].id = id;
+      ++size_;
+    }
+    slots_[i].node = node;
+  }
+
+  /// Look up `id`; returns kNullIndex if absent.
+  [[nodiscard]] NodeIndex get(OrderId id) const noexcept {
+    std::size_t i = slot_of(id);
+    while (slots_[i].used) {
+      if (slots_[i].id == id) return slots_[i].node;
+      i = (i + 1) & mask_;
+    }
+    return kNullIndex;
+  }
+
+  /// Remove `id` if present, backward-shifting the cluster so no tombstone is
+  /// left behind (keeps probe chains short across a long session of deletes).
+  void erase(OrderId id) noexcept {
+    std::size_t i = slot_of(id);
+    while (slots_[i].used && slots_[i].id != id) i = (i + 1) & mask_;
+    if (!slots_[i].used) return;  // not present
+
+    // Backward-shift deletion: pull following entries back into the hole while
+    // they are not already in their ideal slot (standard linear-probe removal).
+    std::size_t hole = i;
+    std::size_t j = (i + 1) & mask_;
+    while (slots_[j].used) {
+      const std::size_t ideal = slot_of(slots_[j].id);
+      // Can j move into `hole`? Yes unless `hole` is "before" its ideal slot in
+      // the cyclic probe order (which would break its lookup).
+      const bool movable = cyclic_between(ideal, hole, j);
+      if (movable) {
+        slots_[hole] = slots_[j];
+        hole = j;
+      }
+      j = (j + 1) & mask_;
+    }
+    slots_[hole] = Slot{};
+    --size_;
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return size_; }
+
+ private:
+  struct Slot {
+    OrderId id = kInvalidOrderId;
+    NodeIndex node = kNullIndex;
+    bool used = false;
+  };
+
+  [[nodiscard]] std::size_t slot_of(OrderId id) const noexcept {
+    return static_cast<std::size_t>(splitmix64(id)) & mask_;
+  }
+
+  // True if `hole` lies in the cyclic interval [ideal, j] — i.e. moving the
+  // entry at j back to hole keeps it reachable from its ideal probe start.
+  [[nodiscard]] static bool cyclic_between(std::size_t ideal, std::size_t hole,
+                                           std::size_t j) noexcept {
+    if (ideal <= j) return ideal <= hole && hole <= j;
+    return ideal <= hole || hole <= j;  // interval wraps past the end
+  }
+
+  std::vector<Slot> slots_;
+  std::size_t mask_ = 0;
+  std::size_t size_ = 0;
+};
+
+}  // namespace nanobook
+
+#endif  // NANOBOOK_BOOK_ORDER_INDEX_H
