@@ -73,13 +73,22 @@ FetchContent_MakeAvailable(googletest benchmark)
 
 include(GoogleTest)
 
+# Absolute paths to the committed golden fixtures, injected via a generated
+# header so tests locate them no matter what directory ctest runs from.
+set(NANOBOOK_GOLDEN_ITCH   "${CMAKE_SOURCE_DIR}/data/golden/small_3sym_10k.itch")
+set(NANOBOOK_GOLDEN_COUNTS "${CMAKE_SOURCE_DIR}/data/golden/small_3sym_10k.counts.json")
+configure_file("${CMAKE_SOURCE_DIR}/tests/golden_paths.h.in"
+               "${CMAKE_BINARY_DIR}/generated/golden_paths.h" @ONLY)
+
 # Register a gtest executable if its source file exists yet.
 # New files are picked up automatically on the next configure.
+# The generated golden_paths.h is on the include path for every test target.
 function(nanobook_add_test name)
   set(src "${CMAKE_SOURCE_DIR}/tests/${name}.cpp")
   if(EXISTS "${src}")
     add_executable(${name} "${src}")
     target_link_libraries(${name} PRIVATE nanobook_common GTest::gtest_main)
+    target_include_directories(${name} PRIVATE "${CMAKE_BINARY_DIR}/generated")
     gtest_discover_tests(${name})
   endif()
 endfunction()

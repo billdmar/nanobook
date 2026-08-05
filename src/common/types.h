@@ -102,10 +102,10 @@ struct Trade {
 template <>
 struct std::hash<nanobook::Symbol> {
   std::size_t operator()(const nanobook::Symbol& s) const noexcept {
-    std::uint64_t h = 1469598103934665603ULL;  // FNV-1a 64-bit offset basis
+    std::uint64_t h = 14695981039346656037ULL;  // FNV-1a 64-bit offset basis (0xcbf29ce484222325)
     for (char c : s.bytes) {
       h ^= static_cast<std::uint8_t>(c);
-      h *= 1099511628211ULL;  // FNV-1a 64-bit prime
+      h *= 1099511628211ULL;  // FNV-1a 64-bit prime (0x100000001b3)
     }
     return static_cast<std::size_t>(h);
   }
