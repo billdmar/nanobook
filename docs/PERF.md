@@ -148,10 +148,22 @@ the book **correctly and memory-boundedly** processes a real 268 M-message day.
 the closing cross, by which point essentially every resting order has been
 withdrawn (deletes ≈ adds: 114.4 M vs 118.6 M add+F). Every symbol's EOD book is
 therefore empty, and the XOR of empty per-symbol hashes is 0. This is correct
-behavior for a whole-day file, not a defect — verified by spot-checking that
-liquid symbols (AAPL, SPY) have empty EOD books. A meaningful EOD price sanity
-check requires an intraday snapshot, which the current CLI does not capture (a
-documented follow-up).
+behavior for a whole-day file, not a defect.
+
+**Real-price sanity check (mid-session).** Because the full day drains to empty,
+we validate reconstructed prices on a mid-session prefix (first ~2 GB, roughly
+the morning), where books are populated. On 2019-12-30 the tool reconstructs:
+
+| Symbol | best bid | best ask | spread | that day's public range | verdict |
+|--------|----------|----------|--------|-------------------------|---------|
+| AAPL | $285.88 | $285.91 | $0.03 | ~$284–$293 (close ~$291.52) | in range |
+| SPY  | $320.75 | $320.76 | $0.01 | ~$320–$322 | in range, ETF-tight |
+
+Both land in the published range for the day with realistic spreads (SPY, the
+most liquid ETF, one cent) — independent confirmation the parser + book
+reconstruct a real market correctly, not just a self-consistent hash.
+
+_Command:_ `./build/release/nanobook-replay <2GB-morning-prefix> --symbol AAPL --symbol SPY --top 3`
 
 _Command:_
 `scripts/get_real_data.sh && ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats`
