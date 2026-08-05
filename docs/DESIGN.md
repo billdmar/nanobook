@@ -2,9 +2,10 @@
 
 The "why" document: the reasoning a candidate defends on a whiteboard. It records
 what was decided and the trade-off behind each decision. Contract headers were
-frozen up front; where a design element does not exist yet, this file marks a
-`TODO` rather than guessing. Broader engineering
-decisions (CI, data day, fan-out mechanism) live separately in
+frozen up front and the build is complete through real-data replay, so this
+file describes the shipping design as built — every data-structure claim points at
+the file that implements it. Broader engineering decisions (CI, data day,
+fan-out mechanism, the measured verdicts) live separately in
 [`docs/DECISIONS.md`](DECISIONS.md).
 
 Measured numbers are never inlined here — they live in [`docs/PERF.md`](PERF.md),
@@ -45,7 +46,9 @@ The following ITCH 5.0 message families are decoded-and-skipped by length and
 never reach the book:
 
 - **NOII** (Net Order Imbalance Indicator, `I`)
-- **MWCB / LULD** (Market-Wide Circuit Breaker, Limit-Up/Limit-Down, `V`/`W`/`h`)
+- **MWCB** (Market-Wide Circuit Breaker breach/decline, `V`/`W`) and **Operational
+  Halt** (`h`)
+- **LULD Auction Collar** (`J`) and **IPO Quoting Period** (`K`)
 - **Reg SHO** short-sale restriction (`Y`)
 - **Stock Trading Action** (`H`)
 - **Market Participant Position** (`L`)
@@ -123,9 +126,40 @@ each to a **templated handler**. Three seams matter:
   decouples the wire format (`messages.h`) from book logic — either can
   change without recompiling the other's contract.
 
-> TODO: parser internals — the `mmap` reader, the per-type dispatch
-> switch, and truncated/corrupt-message handling — live in `src/itch/parser.h`
-> and `src/itch/mmap_reader.h`. Cross-reference their doc comments once merged.
+### Parser internals
+
+The three seams above are realized across three headers:
+
+- **Framing & zero-copy iteration ([`src/itch/mmap_reader.h`](../src/itch/mmap_reader.h)).**
+  `mmap_file` maps the feed read-only (`mmap`, `MAP_PRIVATE`) and exposes it as a
+  non-owning `byte_span`; `message_iterator::next()` is a single forward sweep that,
+  for each frame, reads the 2-byte BE length `L`, checks `L` bytes remain before
+  `end_`, then yields a `framed_message{type, body, body_len = L-1}` and advances by
+  `2 + L`. *Why a hand-rolled iterator, not a struct overlay:* every bound is checked
+  against the span end *before* any read, so a truncated tail (a partial length prefix,
+  a declared length past `end_`, or a zero-length frame) stops iteration cleanly instead
+  of overreading — this is exactly the property the fuzzer hammers, so it lives at the
+  framing layer. The book never sees a raw byte and no message buffer is copied.
+- **Byte-wise big-endian decode ([`src/itch/messages.h`](../src/itch/messages.h)).**
+  `read_be16/32/48/64` assemble each multi-byte field most-significant-byte-first from
+  individual `p[i]` reads; `decode_*` fills the frozen event struct with pure pointer
+  arithmetic. *Why not `reinterpret_cast` a packed struct:* byte-wise assembly is
+  endianness-correct on both x86 CI and Apple Silicon and carries no UB from
+  misaligned/aliased loads or `__attribute__((packed))` — the cost is nil because the
+  reads fold away under `-O3`. Every `decode_*` is `noexcept` and allocation-free. The
+  `buy_sell` byte casts straight to `Side` (its enum values *are* the ITCH ASCII codes),
+  and each `kBodyLen_*` constant is the wire length minus the 1-byte type.
+- **Templated-handler dispatch ([`src/itch/parser.h`](../src/itch/parser.h)).**
+  `parse_message` switches on the 1-byte type to the right `decode_*`, guarding each
+  case with `if (len >= kBodyLen_<type>)` — a per-type length check so a short/corrupt
+  body is skipped rather than decoded. The decoded struct goes to `dispatch(h, ev)`,
+  which is `if constexpr (HandlesEvent<Handler, Event>) h.on_event(ev);` — so a handler
+  need only implement the `on_event` overloads it cares about (a book handler silently
+  ignores `SystemEvent`/`Trade`/`CrossTrade` at *zero* runtime cost and with no stub
+  methods). *Why compile-time dispatch:* the whole parse → decode → book-mutation path
+  inlines with no vtable. Any type not in the in-scope switch (`default:`) is skipped —
+  the framing length prefix already stepped the cursor over it, so out-of-scope messages
+  cost one branch and never reach a decoder.
 
 ---
 
@@ -142,19 +176,59 @@ two implementations must agree — differential testing depends on it (§5).
 - **Reference book (`tests/ref_book.h`).** Built on `std::map` keyed by
   price. Obviously correct by inspection; it is the oracle, not the product. It is
   allowed to be slow and to allocate — it never runs on a measured hot path.
-- **Fast book (`src/book/*`).** The performance implementation:
-  **flat price ladder** (contiguous array indexed by price offset for O(1)
-  top-of-book and level lookup), **intrusive FIFO** queues per level (order nodes
-  carry their own links — no per-order heap node), an **object pool** for order
-  nodes (zero heap allocation on the hot path), and an **open-addressing hash**
-  from `OrderId` → node (splitmix64-mixed, see
-  [`src/common/hash.h`](../src/common/hash.h), because raw ITCH ids are dense and
-  near-sequential and would cluster badly in `id & mask`).
+- **Fast book (`src/book/*`).** The performance implementation
+  ([`src/book/order_book.h`](../src/book/order_book.h)). Its four structures, each
+  with the trade-off it buys:
 
-> TODO: the fast book's data-structure layout gets its own 2–4 line
-> rationale, and the measured fast-vs-reference comparison
-> (throughput, add/cancel percentiles) lands in [`docs/PERF.md`](PERF.md). Do not
-> quote fast-book numbers until then.
+  - **Hybrid price ladder — a bounded dense array + a `std::map` spillover, per
+    side.** Each side is a contiguous `std::vector<Level>` indexed by tick offset
+    (`price - base_`) covering the liquid band near the touch, *plus* a
+    `std::map<Price, Level>` that holds the rare levels falling outside that band.
+    Top-of-book on the dense band is an array index plus a tracked active-bound
+    cursor (`max_bid_off_`/`min_ask_off_`, walked inward past emptied levels —
+    amortized O(1)) instead of a `std::map`'s O(log P) tree walk with a cache miss
+    per node; the spill is consulted only when the dense side is empty (`best_bid`/
+    `best_ask`) or for a far price (`level_qty`, `book_hash`). *Why hybrid, not a
+    pure dense ladder:* a dense array cannot span real equity price ranges — on the
+    real day one symbol showed an intra-symbol span of ~2.0 billion ticks
+    ($199,999.99, a stub/sentinel quote), and a dense array over that range is ~2 GB
+    for **one** symbol, which OOMed a pure ladder at a 74 GB physical footprint (see
+    §8). Real order flow instead clusters within cents of each symbol's touch, so a
+    band capped at `kMaxLadderTicks = 2^16` ticks (a ~$6.55 window at 1/10,000-dollar
+    resolution) covers the hot region while a small map absorbs the ~4% of far
+    levels — dense-near-touch + sparse-far, as real matching engines do. The band is
+    seeded once, centered on the first price seen, and **grows/rebases only on the
+    cold path** (doubling toward the cap when a near-band price arrives); steady-state
+    in-band ops never reallocate. Two separate ladders (like RefBook's two maps) let
+    the same price rest on both sides, and `book_hash` hashes each (side, price) level
+    independently — byte-identical to RefBook.
+  - **Intrusive doubly-linked FIFO per level ([`src/book/order_pool.h`](../src/book/order_pool.h)).**
+    `OrderNode.prev/next` are pool indices threaded through the level, so cancel is
+    an O(1) unlink with no scan and no list-node allocation. *Why 32-bit `NodeIndex`
+    links, not 64-bit pointers:* they halve the footprint of every link so more of
+    the book's link structure fits in cache, and stable indices survive the backing
+    vector's growth (pointers would dangle).
+  - **Object pool ([`src/book/order_pool.h`](../src/book/order_pool.h)).** All nodes
+    live in one contiguous slab with an intrusive free list; add/cancel/execute/
+    replace never touch the heap. *Why it grows (doubling) on the cold path rather
+    than a fixed slab:* a real day has thousands of mostly-idle symbols, so each
+    per-symbol pool starts tiny (64 nodes) and only active symbols grow — a fixed
+    64K-node pool × 8,906 symbols OOMed at ~20 GB (see §8). Growth is append-only, so
+    live `NodeIndex` links stay valid across it.
+  - **Open-addressing id index ([`src/book/order_index.h`](../src/book/order_index.h)).**
+    A flat, power-of-two, linear-probe table mapping `OrderId → NodeIndex` for
+    cancel/execute/replace, living in one array. *Why open addressing over
+    `std::unordered_map`:* zero per-entry allocation and contiguous (cache-friendly)
+    probe walks instead of node-per-entry pointer chasing. The key is splitmix64-mixed
+    first ([`src/common/hash.h`](../src/common/hash.h)) because raw ITCH order
+    reference numbers are dense and near-sequential and would cluster catastrophically
+    under a bare `id & mask`; deletion is **backward-shift** (no tombstones) so the
+    table never fills with dead markers over a session of cancels. It doubles+rehashes
+    on the cold path when the load factor would exceed ~0.5.
+
+The measured fast-vs-reference comparison (v1 → v2 → v3 throughput and add/cancel
+percentiles) lives in [`docs/PERF.md`](PERF.md); the design *verdict* it drove —
+why v3 ships despite v2's lower median — is in §7 below.
 
 ---
 
@@ -177,9 +251,42 @@ checked continuously:
 - **Hash stability / determinism** — the same input stream always yields the same
   final `book_hash()`, and both implementations agree at every step.
 
-> TODO: the synthetic generator (`tools/gen_itch.py`) and the
-> lockstep harness are wired at Gate 1; record the seed count and message volume
-> actually run, plus any invariant violations found, once green.
+### The synthetic generator ([`tools/gen_itch.py`](../tools/gen_itch.py))
+
+A seeded, lifecycle-valid ITCH 5.0 generator produces the committed golden fixture
+plus a computed `counts.json`, written **independently** of the C++ parser so the two
+implement the public wire spec from scratch (the point of differential testing). It
+runs a faithful in-memory book simulation while it emits, and only issues a
+non-add action (`E`/`C`/`X`/`D`/`U`) against a currently-live order — so the stream
+is always replay-valid. Every field in `counts.json` (per-type counts, distinct
+symbols, live orders, final book state) is *computed from the actual stream*, never
+hardcoded; a `--verify` pass re-reads the emitted binary by its length framing and
+asserts the frame count and per-type tally match. `book_hash` byte layout matches the
+C++ books exactly: FNV-1a-64 over the 17 bytes `[side(1, 'B'/'S') | price(int64 LE) |
+qty(u64 LE)]` per non-empty level, XORed across levels (order-independent). Symbol
+bytes are deliberately **not** hashed — the C++ book API is single-symbol, and because
+XOR is associative the whole-feed hash equals the XOR of each symbol's symbol-free
+hash, which is how the multi-symbol driver validates one number.
+
+### The differential harness ([`tests/test_differential.cpp`](../tests/test_differential.cpp))
+
+Three converging checks:
+
+- **Golden:** the C++ parser + per-symbol RefBooks reparse the committed feed and
+  must reproduce the generator's per-type counts and final `book_hash` — three
+  independent implementations (Python generator, C++ parser, C++ RefBook) agreeing on
+  one 64-bit number. The G1 golden was regenerated on the canonical FNV constant to
+  `book_hash = 2085432840951497505` (see [`docs/DECISIONS.md`](DECISIONS.md) for the
+  constant-reconciliation story).
+- **Property (≥ 1M msgs):** 50 seeds × 20,000 lifecycle-valid ops through RefBook,
+  each op checked for never-crossed, quantity conservation, and hash determinism.
+- **Lockstep (≥ 1M msgs):** 20 seeds × 50,000 ops driven identically into RefBook
+  (oracle) and the fast `OrderBook`, comparing `best_bid`/`best_ask` and the touched
+  level after *every* op and the full `book_hash` at the end. The add price range
+  (9000–13000) is deliberately wide enough to force ladder growth. This lockstep is
+  what caught the rebase copy-loop bug (§8).
+
+All three are green.
 
 ---
 
@@ -218,7 +325,68 @@ The tools that make this possible:
   inheritance, so the parse → apply path inlines with no vtable.
 - **`noexcept`, allocation-free decoders** assembled from byte reads.
 
-> TODO: zero-allocation is *proven*, not asserted — a counting allocator
-> wraps the hot path in a test that fails if any allocation occurs. Record the
-> proof method and result here and in [`docs/PERF.md`](PERF.md) once the fast book
-> and its benchmarks exist.
+### Zero-allocation is *proven*, not asserted
+
+[`tests/test_zero_alloc.cpp`](../tests/test_zero_alloc.cpp) replaces the global
+`operator new`/`delete` with counting versions, warms up a seeded book, snapshots the
+process-wide allocation count, then churns one order id through
+add → replace → execute → cancel (reading top-of-book each iteration) for **200,000**
+hot-path ops and asserts the count did not move. A companion self-test proves the
+counter actually observes a `std::vector::reserve`, so a zero delta means zero heap
+traffic, not a broken probe. Result: **0 allocations over 200k ops** for the shipping
+`OrderBook`.
+
+### The v1 → v2 → v3 study and its honest verdict
+
+`BasicOrderBook` is templated on its id-index type *only*, so three stages differ by
+exactly one component:
+
+- **v1** = RefBook (`std::map` + `std::deque` + `std::unordered_map`) — the oracle.
+- **v2** = hybrid ladder + intrusive FIFO + object pool, id index =
+  `std::unordered_map` ([`order_index_std.h`](../src/book/order_index_std.h)).
+- **v3 (ships)** = the same, id index = the custom open-addressing
+  [`OrderIndex`](../src/book/order_index.h).
+
+v1 → v2 is the big structural win (removing the allocator and the red-black-tree walk
+from every op). v2 vs v3 is the interesting one, and **the honest verdict is that v2
+wins the median** (add ~12 ns vs v3's ~17 ns; higher replay throughput) — once the
+open-addressing index had to grow (rehash) and delete robustly (backward-shift
+relocates a probe cluster per erase), it no longer beat `std::unordered_map` on median.
+**We ship v3 anyway, and the zero-alloc test is the arbiter of that decision:** v2's
+`std::unordered_map` allocates a node on every id insert on the hot path, so pointing
+`OrderBook` at v2 makes `ZeroAlloc.HotPathDoesNotAllocate` *fail*. A per-op heap
+allocation is precisely the unpredictable p99.9 tail / non-determinism an HFT book must
+avoid — a lower median that can stall in the allocator is a bad trade. The objective is
+not median throughput; it is a **bounded, allocation-free hot path**, and only v3
+delivers it. The documented next optimization is a tombstone-with-periodic-rehash or
+Robin-Hood probe to also win the median without giving up zero-alloc. Exact numbers and
+the reproducing command are in [`docs/PERF.md`](PERF.md); the full reasoning trail is in
+[`docs/DECISIONS.md`](DECISIONS.md).
+
+---
+
+## 8. Real-data lessons — two OOMs that shaped the book
+
+The synthetic benchmark never exercised the shapes a real 7.7 GiB NASDAQ day did.
+Running the first fast book over it OOMed *twice*, and both fixes are now core to the
+design:
+
+- **Dense ladder over the full price range → 74 GB.** A dense array indexed by raw
+  tick offset assumes prices cluster; a real feed carries stub/sentinel quotes spanning
+  the entire range. One symbol showed an intra-symbol span of ~2.0 billion ticks
+  ($199,999.99) — a ~2 GB dense array for one symbol, × thousands of symbols.
+  **Fix → the hybrid ladder+spillover of §4:** cap the dense band at `kMaxLadderTicks`
+  and route far-from-touch levels to a per-side `std::map`. The near-touch fast path
+  stays O(1) dense; ~4% of real adds land in the spill. The synthetic PERF numbers are
+  unaffected — they never touched the spill.
+- **Fixed 64K-node pool × 8,906 symbols → ~20 GB.** Pre-sizing every per-symbol book
+  for a busy symbol wastes memory on the thousands that are nearly idle. **Fix →
+  grow-small-per-symbol:** each book starts at 64 pool nodes / 256 ladder ticks, and the
+  pool and open-addressing index double/rehash on the cold path only as an active symbol
+  demands. Peak RSS over the full day dropped to ~2.7 GB (see [`docs/PERF.md`](PERF.md)).
+
+The lockstep differential (§5) also earned its keep here: the band-rebase copy loop
+initially copied *all* old offsets (including empty ones outside the new `[lo,hi]`
+band), producing an out-of-band destination index → ASan heap overflow. The fix — copy
+only populated levels, which are within the new band by construction — is exactly the
+class of bug a fast-vs-reference lockstep exists to catch.
