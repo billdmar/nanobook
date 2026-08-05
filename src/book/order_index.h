@@ -32,7 +32,9 @@ class OrderIndex {
  public:
   /// `capacity_hint` = expected max live orders; the table is sized to the next
   /// power of two above 2x that, keeping the load factor under ~0.5 for short
-  /// probe chains. Sized once here (cold path); never rehashes on the hot path.
+  /// probe chains. Grows (doubles + rehashes) on the cold path if the load
+  /// factor is exceeded, so a per-symbol index starts small yet an active symbol
+  /// never overfills; growth is amortized O(1) and off the steady-state path.
   explicit OrderIndex(std::size_t capacity_hint) {
     std::size_t cap = 16;
     while (cap < capacity_hint * 2) cap <<= 1;
@@ -41,7 +43,8 @@ class OrderIndex {
   }
 
   /// Insert or overwrite the node index for `id`.
-  void put(OrderId id, NodeIndex node) noexcept {
+  void put(OrderId id, NodeIndex node) {
+    if ((size_ + 1) * 2 > slots_.size()) rehash(slots_.size() * 2);  // keep load < 0.5
     std::size_t i = slot_of(id);
     while (slots_[i].used && slots_[i].id != id) i = (i + 1) & mask_;
     if (!slots_[i].used) {
@@ -99,6 +102,21 @@ class OrderIndex {
 
   [[nodiscard]] std::size_t slot_of(OrderId id) const noexcept {
     return static_cast<std::size_t>(splitmix64(id)) & mask_;
+  }
+
+  // Grow to `new_cap` (power of two) and reinsert every live entry. Cold path,
+  // triggered when the load factor would exceed 0.5. Reinsertion uses a plain
+  // probe (no rehash recursion, no load check) since the new table is half-empty.
+  void rehash(std::size_t new_cap) {
+    std::vector<Slot> old = std::move(slots_);
+    slots_.assign(new_cap, Slot{});
+    mask_ = new_cap - 1;
+    for (const Slot& s : old) {
+      if (!s.used) continue;
+      std::size_t i = slot_of(s.id);
+      while (slots_[i].used) i = (i + 1) & mask_;
+      slots_[i] = s;
+    }
   }
 
   // True if `hole` lies in the cyclic interval [ideal, j] — i.e. moving the

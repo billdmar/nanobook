@@ -40,23 +40,20 @@ struct OrderNode {
   NodeIndex next = kNullIndex;  ///< next order at this level
 };
 
-/// Slab allocator with an intrusive free list threaded through `next`.
+/// Slab allocator with an intrusive free list threaded through `next`. The
+/// backing store starts at `initial_capacity` and DOUBLES on the cold path when
+/// exhausted — so a per-symbol book stays tiny for an inactive symbol (a real
+/// feed has thousands of them) yet an active symbol grows to fit without a fixed
+/// ceiling. Growth is amortized O(1) and only ever happens off the steady-state
+/// hot loop; existing nodes never move (append-only), so live NodeIndex links
+/// stay valid across growth.
 class OrderPool {
  public:
-  explicit OrderPool(std::size_t capacity) {
-    nodes_.resize(capacity);
-    // Thread every slot onto the free list, front to back. `next` doubles as the
-    // free-list link while a node is free (it holds no live order then).
-    free_head_ = capacity == 0 ? kNullIndex : 0;
-    for (std::size_t i = 0; i < capacity; ++i) {
-      nodes_[i].next = (i + 1 < capacity) ? static_cast<NodeIndex>(i + 1) : kNullIndex;
-    }
-  }
+  explicit OrderPool(std::size_t initial_capacity) { grow_to(initial_capacity); }
 
-  /// Grab a free slot; returns kNullIndex if the pool is exhausted (caller's
-  /// capacity was too small — a cold configuration error, never silently grows).
-  [[nodiscard]] NodeIndex allocate() noexcept {
-    if (free_head_ == kNullIndex) return kNullIndex;
+  /// Grab a free slot, growing the pool (cold path) if the free list is empty.
+  [[nodiscard]] NodeIndex allocate() {
+    if (free_head_ == kNullIndex) grow_to(nodes_.empty() ? 16 : nodes_.size() * 2);
     const NodeIndex idx = free_head_;
     free_head_ = nodes_[idx].next;
     ++live_;
@@ -77,6 +74,24 @@ class OrderPool {
   [[nodiscard]] std::size_t capacity() const noexcept { return nodes_.size(); }
 
  private:
+  // Extend the backing store to `new_capacity` (>= current) and push the newly
+  // added slots onto the free list. Append-only, so existing NodeIndex links
+  // remain valid. Cold path only (construction + free-list-empty allocate()).
+  void grow_to(std::size_t new_capacity) {
+    const std::size_t old = nodes_.size();
+    if (new_capacity <= old) return;
+    nodes_.resize(new_capacity);
+    for (std::size_t i = old; i < new_capacity; ++i) {
+      nodes_[i].next = (i + 1 < new_capacity) ? static_cast<NodeIndex>(i + 1) : kNullIndex;
+    }
+    // Splice the new run onto the free list: last new slot points at the old
+    // free head, and the head becomes the first new slot.
+    if (new_capacity > old) {
+      nodes_[new_capacity - 1].next = free_head_;
+      free_head_ = static_cast<NodeIndex>(old);
+    }
+  }
+
   std::vector<OrderNode> nodes_;      ///< contiguous backing store (one alloc)
   NodeIndex free_head_ = kNullIndex;  ///< head of the intrusive free list
   std::size_t live_ = 0;              ///< count of currently-allocated nodes

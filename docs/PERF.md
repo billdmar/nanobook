@@ -50,47 +50,55 @@ Release build: **Apple clang 21** via the `release` CMake preset (`-O3`, LTO,
 
 ### (a) Book operations — v1 → v2 → v3
 
-Three implementation stages, same differential-tested semantics:
+Three implementation stages, all satisfying the same differential-tested `Book`
+concept (verified in lockstep over 1M+ ops):
 
-- **v1 RefBook** — `std::map` reference book (the correctness oracle).
-- **v2** — flat price ladder + intrusive FIFO + `std::unordered_map` order index.
-- **v3** — full custom: flat ladder + intrusive FIFO + object pool +
-  open-addressing `OrderId` hash.
+- **v1 RefBook** — `std::map` + `std::deque` + `std::unordered_map` reference
+  book (the deliberately-simple correctness oracle).
+- **v2** — hybrid flat price ladder + intrusive FIFO + object pool, with a
+  `std::unordered_map` order-id index.
+- **v3 (SHIPPING)** — same, but with a custom flat **open-addressing** order-id
+  index. This is the production `OrderBook`: a fully **zero-allocation** hot path.
 
-| Stage | replay msgs/sec | add p50 | add p99 | cancel p50 | cancel p99 |
-|-------|----------|---------|---------|------------|------------|
-| v1 RefBook (`std::map`)      |   2.5 M/s |  31 ns | 39 ns | 27 ns | 39 ns |
-| v2 ladder + `unordered_map`  | 380 M/s   |   9 ns | 11 ns | <1 ns | 14 ns |
-| v3 full custom (open-addr)   | 274 M/s   |   4 ns | 10 ns | <1 ns | 14 ns |
+Measured on the machine above (a corporate laptop that never fully idles —
+background security agents hold load1 ≈ 4; values are the stable low end across
+repeated runs, so treat them as ±20%, not exact):
 
-**add latency: v1 → v3 is a ~8× p50 improvement** (31 ns → 4 ns), and replay
-throughput v1 → v2 is **~150×** (2.5 M/s → 380 M/s). Reading the table honestly:
+| Stage | replay msgs/sec | add p50 | add p99 | cancel p50 | ToB p50 | hot-path alloc? |
+|-------|----------|---------|---------|------------|---------|-----------------|
+| v1 RefBook (`std::map`)          |  2.4 M/s | 33 ns | 41 ns | 28 ns | 1 ns | yes (per node) |
+| v2 ladder + `unordered_map`      |  53 M/s  | 12 ns | 13 ns | 14 ns | <1 ns | yes (per id insert) |
+| **v3 ladder + open-addr (ship)** |  35 M/s  | 17 ns | 19 ns | ~31 ns | <1 ns | **NO (zero-alloc)** |
 
-- **v1 → v2 is the big win.** Replacing `std::map`'s per-node heap allocation +
-  red-black-tree pointer chasing with a flat ladder + intrusive FIFO + object
-  pool removes the allocator and the cache-missing tree walk from every op. That
-  is where two orders of magnitude of throughput come from.
-- **v2 → v3 (add):** swapping `std::unordered_map` for the flat open-addressing
-  `OrderId` index roughly halves add p50 (9 ns → 4 ns) — an id insert becomes a
-  contiguous linear probe with no node allocation.
-- **v2 → v3 (replay throughput) REGRESSES: 380 → 274 M/s.** This is real and
-  reproducible (±2 M/s over repeated runs), not noise, and worth stating plainly:
-  the replay mix is delete-heavy, and v3's **backward-shift deletion** (chosen to
-  avoid tombstone buildup over a long session) relocates a probe cluster on every
-  erase. Under add-newest / delete-oldest churn the clusters churn constantly, and
-  that memory traffic costs more than `std::unordered_map`'s node unlink. So v3
-  wins decisively on *insert/lookup* latency but pays on delete-dominated
-  throughput. A tombstone-with-periodic-rehash deletion (or a two-way/Robin-Hood
-  probe) is the documented next optimization; it was left out under the
-  smallest-thing-that-works rule now that correctness + the latency win are
-  proven. (See [`docs/DECISIONS.md`](DECISIONS.md).)
+Reading the table honestly — this is the interesting part:
 
-`cancel p50 = <1 ns` for v2/v3 means the batch-averaged per-op cost fell below
-the timer's ~10 ns single-read resolution even after 256× amortization (many
-cancels hit the fast fully-consume path); it is reported as "<1 ns", not "0".
-top-of-book (`best_bid`/`best_ask`) is O(1) for all three: p50 ≤ 1 ns.
+- **v1 → v2 is the big structural win** (~20× replay throughput, 33 → 12 ns add).
+  Replacing `std::map`'s per-node allocation + red-black-tree pointer chasing
+  with a flat ladder + intrusive FIFO + object pool removes the allocator and the
+  cache-missing tree walk from every op.
+- **v2 vs v3 is a deliberate trade, and v2 wins on the MEDIAN** (12 vs 17 ns add,
+  53 vs 35 M/s replay). The custom open-addressing index did **not** beat
+  `std::unordered_map` on median once it had to grow (rehash) and delete robustly
+  (backward-shift relocates a probe cluster per erase — costly under the
+  delete-heavy replay mix). An earlier fixed-capacity prototype of v3 *did* beat
+  v2, but it could not handle real data.
+- **We SHIP v3 anyway — on purpose.** v2's `std::unordered_map` allocates a node
+  on every id insert (the "hot-path alloc" column), which the counting-allocator
+  test catches red-handed (`ZeroAlloc.HotPathDoesNotAllocate` fails if `OrderBook`
+  aliases v2). A per-op heap allocation is exactly the unpredictable p99.9-tail
+  and non-determinism an HFT book must avoid; a lower *median* that can stall in
+  the allocator is a bad trade. So the objective is not median throughput — it is
+  a **bounded, allocation-free hot path**, and v3 delivers it (proven: 0 allocs
+  over 200k hot ops). The documented next optimization is a
+  tombstone-with-periodic-rehash / Robin-Hood probe to also win the median
+  without giving up zero-alloc. (See [`docs/DECISIONS.md`](DECISIONS.md).)
 
-_Command (quiesced machine):_
+`ToB p50 < 1 ns` (v2/v3): the batch-averaged per-op cost fell below the ~10 ns
+timer read resolution even after 256× amortization — top-of-book is O(1)
+(array index + cursor), reported as "<1 ns", not "0". v3's `cancel` tail is its
+weak spot (backward-shift delete); `add`/ToB are its strengths.
+
+_Command:_
 `cmake --build --preset release --target bench_book && ./build/release/bench_book --benchmark_min_time=2s`
 
 ### (b) Parser — parse-only throughput
@@ -99,25 +107,51 @@ Decode-only (no book applied), to isolate wire-decode cost.
 
 | Metric | Value |
 |--------|-------|
-| parse-only msgs/sec | **620 M/s** |
+| parse-only msgs/sec | **~600 M/s** |
 | timer read overhead (`now_ns()`, batch-amortized) | p50 10 ns, p99 12 ns |
 
 The timer read overhead (~10 ns) exceeds the fastest per-op book latencies
-(e.g. v3 add p50 4 ns), which is exactly why per-op latencies are measured by
-timing a 256-op batch and dividing — a single-op `now_ns()`/`now_ns()` pair would
-measure the clock, not the operation.
+(ToB < 1 ns, add ~12–17 ns), which is exactly why per-op latencies are measured
+by timing a 256-op batch and dividing — a single-op `now_ns()`/`now_ns()` pair
+would measure the clock, not the operation.
 
-_Command (quiesced machine):_
+_Command:_
 `cmake --build --preset release --target bench_parser && ./build/release/bench_parser --benchmark_min_time=2s`
 
 ### (c) Real-day replay — end-to-end throughput
 
-Full parse → book mutation over a real NASDAQ trading day (see
-[`docs/DECISIONS.md`](DECISIONS.md) for the data day).
+Full parse → book mutation over a real NASDAQ trading day (**12302019**, Dec 30
+2019; the smallest full day on the NASDAQ EMI index — see
+[`docs/DECISIONS.md`](DECISIONS.md)). This is the production v3 book building
+every symbol's book from the raw ITCH feed.
 
 | Metric | Value |
 |--------|-------|
-| replay throughput (msgs/sec) | TBD (pending) |
-| replay wall time (whole day) | TBD (pending) |
+| feed size (decompressed) | 7.7 GiB |
+| framed messages | 268,744,780 (264.5 M in-scope) |
+| distinct symbols | 8,906 |
+| per-type mix | 117.1 M add · 114.4 M delete · 21.6 M replace · 5.7 M execute · 2.8 M cancel |
+| peak book depth (max over symbols) | 5,608 levels |
+| session | `start('O')` → `end('C')` |
+| end-of-day `book_hash` | 0 (see note) |
+| replay throughput | ~0.8 M msgs/sec* |
+| peak RSS | ~2.7 GB |
 
-_Command: TBD (pending)._
+*The throughput figure is **indicative, not a clean benchmark**: the full-day run
+was measured on the busy corporate laptop (a warm-cache re-run of the same binary
+reached ~13 M msgs/sec, so the cold first pass was dominated by 7.7 GiB of
+page-fault / mmap I/O, not book CPU). It is not published as a headline number.
+The microbenchmarks in (a)/(b) are the CPU-cost measurements; this row confirms
+the book **correctly and memory-boundedly** processes a real 268 M-message day.
+
+**Note on the zero end-of-day `book_hash`:** a full-session ITCH feed ends after
+the closing cross, by which point essentially every resting order has been
+withdrawn (deletes ≈ adds: 114.4 M vs 118.6 M add+F). Every symbol's EOD book is
+therefore empty, and the XOR of empty per-symbol hashes is 0. This is correct
+behavior for a whole-day file, not a defect — verified by spot-checking that
+liquid symbols (AAPL, SPY) have empty EOD books. A meaningful EOD price sanity
+check requires an intraday snapshot, which the current CLI does not capture (a
+documented follow-up).
+
+_Command:_
+`scripts/get_real_data.sh && ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats`

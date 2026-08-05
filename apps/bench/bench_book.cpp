@@ -54,17 +54,17 @@ namespace {
 using nanobook::BasicOrderBook;
 using nanobook::Histogram;
 using nanobook::now_ns;
-using nanobook::OrderBook;
 using nanobook::OrderId;
+using nanobook::OrderIndex;
 using nanobook::OrderIndexStd;
 using nanobook::Price;
 using nanobook::Quantity;
 using nanobook::RefBook;
 using nanobook::Side;
 
-using BookV1 = RefBook;
-using BookV2 = BasicOrderBook<OrderIndexStd>;
-using BookV3 = OrderBook;
+using BookV1 = RefBook;                             // std::map reference oracle
+using BookV2 = BasicOrderBook<OrderIndexStd>;       // ladder + std::unordered_map index (SHIPPING)
+using BookV3 = BasicOrderBook<OrderIndex>;          // ladder + custom open-addressing index
 static_assert(nanobook::Book<BookV1> && nanobook::Book<BookV2> && nanobook::Book<BookV3>);
 
 // Batch size for timer-overhead amortization (see file header). Large enough

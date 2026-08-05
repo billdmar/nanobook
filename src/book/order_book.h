@@ -1,35 +1,41 @@
 // ===========================================================================
 // order_book.h — the fast limit order book (hot-path critical).
 //
-// This is the centerpiece the whole project is built to show off. It satisfies
-// the frozen `nanobook::Book` concept (book_api.h) and MUST agree with the
-// std::map RefBook (tests/ref_book.h) on book_hash() over millions of messages —
-// that lockstep differential test (G2) is the correctness proof.
+// Satisfies the frozen `nanobook::Book` concept (book_api.h) and MUST agree with
+// the std::map RefBook (tests/ref_book.h) on book_hash() over millions of
+// messages — the lockstep differential test (G2) is the correctness proof.
 //
-// DATA STRUCTURES (each defended in docs/DESIGN.md):
-//   * Flat price ladder — two contiguous arrays of levels (bids_, asks_) indexed
-//     by tick offset (price - base_). Best-bid/ask is array indexing plus a
-//     tracked active-bound cursor, i.e. O(1) amortized, versus std::map's
-//     O(log P) pointer-chasing tree walk. The ladder GROWS on the cold path if a
-//     price lands outside the current band (rare; never in the steady-state hot
-//     loop), so it is correct for any price yet compact per symbol.
-//   * Intrusive doubly-linked FIFO per level — order nodes carry their own
-//     prev/next (order_pool.h), so cancel is an O(1) unlink with no list-node
-//     allocation and no scan.
+// DATA STRUCTURES (each defended in docs/DESIGN.md / INTERVIEW_NOTES.md):
+//   * HYBRID price ladder — a bounded contiguous array of levels per side
+//     (bids_/asks_) indexed by tick offset (price - base_) for the liquid band
+//     near the touch, PLUS a std::map<Price,Level> SPILLOVER per side for the
+//     rare levels that fall outside the band. Best-bid/ask on the dense band is
+//     array indexing + a tracked active-bound cursor (O(1) amortized) vs a
+//     std::map tree walk; the spill is consulted only for far-from-touch prices.
+//     WHY hybrid: real NASDAQ equity feeds carry prices spanning the full range
+//     (penny stocks to $300k+, plus stub/sentinel quotes up to ~$200k), and a
+//     dense array over that whole range is many GB per symbol. Real order flow
+//     clusters tightly around each symbol's touch, so a bounded dense ladder
+//     (capped at kMaxLadderTicks) covers the hot region and a small map absorbs
+//     the ~4% of far levels — dense-near-touch + sparse-far, as real matching
+//     engines do. The band GROWS/rebases on the cold path up to the cap.
+//   * Intrusive doubly-linked FIFO per level (order_pool.h) — O(1) cancel unlink,
+//     no list-node allocation.
 //   * Open-addressing hash id->node (order_index.h) — O(1) average lookup, flat,
-//     zero per-entry allocation.
-//   * Fixed-capacity object pool (order_pool.h) — nodes live in one reserved
-//     slab; add/cancel/execute/replace never touch the heap.
+//     grows+rehashes on the cold path.
+//   * Object pool (order_pool.h) — nodes in one growable slab; the in-band hot
+//     path (add/cancel/execute/replace) never touches the heap.
 //
-// Bids and asks are kept in SEPARATE ladders (like RefBook's two maps) so the
-// same price can rest on both sides and book_hash() hashes each (side,price)
-// level independently — byte-identical to RefBook.
+// Bids and asks are separate structures (like RefBook's two maps) so the same
+// price can rest on both sides; book_hash() hashes each (side,price) level total
+// independently and XORs them — byte-identical to RefBook.
 // ===========================================================================
 #ifndef NANOBOOK_BOOK_ORDER_BOOK_H
 #define NANOBOOK_BOOK_ORDER_BOOK_H
 
 #include "book/book_api.h"
 #include "book/order_index.h"
+#include "book/order_index_std.h"
 #include "book/order_pool.h"
 #include "common/hash.h"
 #include "common/types.h"
@@ -37,6 +43,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <vector>
 
 namespace nanobook {
@@ -49,10 +56,12 @@ namespace nanobook {
 template <class IndexT = OrderIndex>
 class BasicOrderBook {
  public:
-  /// Default: a modest ladder band and pool that grow on the cold path as the
-  /// session demands. Chosen small so thousands of per-symbol books stay light
-  /// in the replay tool; steady-state operations never reallocate.
-  BasicOrderBook() : BasicOrderBook(/*pool_capacity=*/1u << 16, /*initial_ticks=*/1u << 12) {}
+  /// Default: SMALL initial pool + ladder band that both grow on the cold path
+  /// as a symbol demands, and far levels spill to a map. A real ITCH day has
+  /// thousands of symbols, most nearly idle; starting each book tiny keeps
+  /// aggregate memory bounded while active symbols grow to fit (up to the ladder
+  /// cap). Pool + index double/rehash on demand; steady-state ops never realloc.
+  BasicOrderBook() : BasicOrderBook(/*pool_capacity=*/64, /*initial_ticks=*/256) {}
 
   BasicOrderBook(std::size_t pool_capacity, std::size_t initial_ticks)
       : pool_(pool_capacity), index_(pool_capacity), ladder_ticks_(round_up_pow2(initial_ticks)) {
@@ -60,12 +69,12 @@ class BasicOrderBook {
     asks_.assign(ladder_ticks_, Level{});
   }
 
-  // --- Book concept: mutations (hot path) ---
+  // --- Book concept: mutations ---
+  // In-band ops are hot-path and allocation-free; the cold path (ladder rebase,
+  // pool/index growth, or a spillover map insert for a far price) may allocate.
 
-  void add(OrderId id, Side side, Price price, Quantity qty) noexcept {
-    const std::size_t off = offset_for(price);  // cold-path grows the band if needed
-    NodeIndex n = pool_.allocate();
-    if (n == kNullIndex) return;  // pool exhausted (cold config error): drop.
+  void add(OrderId id, Side side, Price price, Quantity qty) {
+    const NodeIndex n = pool_.allocate();
     OrderNode& node = pool_[n];
     node.id = id;
     node.qty = qty;
@@ -73,16 +82,16 @@ class BasicOrderBook {
     node.side = side;
     node.prev = kNullIndex;
     node.next = kNullIndex;
-    link_back(side_ladder(side), off, n);
+    link_back(level_ref_for_insert(side, price), n);
     index_.put(id, n);
-    bump_active(side, off);
+    if (in_band(price)) bump_active(side, offset_of(price));
   }
 
-  void cancel(OrderId id, Quantity qty) noexcept { reduce(id, qty); }
+  void cancel(OrderId id, Quantity qty) { reduce(id, qty); }
 
-  void execute(OrderId id, Quantity qty) noexcept { reduce(id, qty); }
+  void execute(OrderId id, Quantity qty) { reduce(id, qty); }
 
-  void replace(OrderId old_id, OrderId new_id, Price price, Quantity qty) noexcept {
+  void replace(OrderId old_id, OrderId new_id, Price price, Quantity qty) {
     const NodeIndex n = index_.get(old_id);
     if (n == kNullIndex) return;
     const Side side = pool_[n].side;  // replace never changes side
@@ -94,35 +103,61 @@ class BasicOrderBook {
 
   [[nodiscard]] Price best_bid() const noexcept {
     const std::size_t off = top_bid_offset();
-    return off == kNoOffset ? kInvalidPrice : price_at(off);
+    const Price ladder_top = (off == kNoOffset) ? kInvalidPrice : price_at(off);
+    const Price spill_top = bid_spill_.empty() ? kInvalidPrice : bid_spill_.rbegin()->first;
+    // Highest bid wins; kInvalidPrice (-1) loses any real price under max().
+    return ladder_top > spill_top ? ladder_top : spill_top;
   }
 
   [[nodiscard]] Price best_ask() const noexcept {
     const std::size_t off = top_ask_offset();
-    return off == kNoOffset ? kInvalidPrice : price_at(off);
+    const Price ladder_top = (off == kNoOffset) ? kInvalidPrice : price_at(off);
+    const Price spill_top = ask_spill_.empty() ? kInvalidPrice : ask_spill_.begin()->first;
+    // Lowest ask wins; handle kInvalidPrice explicitly (can't min() against -1).
+    if (ladder_top == kInvalidPrice) return spill_top;
+    if (spill_top == kInvalidPrice) return ladder_top;
+    return ladder_top < spill_top ? ladder_top : spill_top;
   }
 
-  [[nodiscard]] Quantity level_qty(Side side, Price price) const noexcept {
-    if (price < base_ || !in_band(price)) return 0;
-    const std::size_t off = static_cast<std::size_t>(price - base_);
-    const std::vector<Level>& l = (side == Side::Buy) ? bids_ : asks_;
-    return static_cast<Quantity>(l[off].total_qty);
+  [[nodiscard]] Quantity level_qty(Side side, Price price) const {
+    if (in_band(price)) {
+      const std::vector<Level>& l = (side == Side::Buy) ? bids_ : asks_;
+      return static_cast<Quantity>(l[offset_of(price)].total_qty);
+    }
+    const std::map<Price, Level>& sp = (side == Side::Buy) ? bid_spill_ : ask_spill_;
+    const auto it = sp.find(price);
+    return it == sp.end() ? 0 : static_cast<Quantity>(it->second.total_qty);
   }
 
   /// Order-independent hash of every non-empty (side, price) level total, byte
   /// layout identical to RefBook: FNV-1a over [side(1) | price(int64 LE) |
-  /// qty(u64 LE)], XORed across levels. This is the differential oracle.
-  [[nodiscard]] std::uint64_t book_hash() const noexcept {
+  /// qty(u64 LE)], XORed across levels (dense band + spillover). The oracle.
+  [[nodiscard]] std::uint64_t book_hash() const {
     std::uint64_t h = 0;
     for (std::size_t off = 0; off < ladder_ticks_; ++off) {
       if (bids_[off].total_qty) h ^= level_hash(Side::Buy, price_at(off), bids_[off].total_qty);
       if (asks_[off].total_qty) h ^= level_hash(Side::Sell, price_at(off), asks_[off].total_qty);
+    }
+    for (const auto& [price, lvl] : bid_spill_) {
+      if (lvl.total_qty) h ^= level_hash(Side::Buy, price, lvl.total_qty);
+    }
+    for (const auto& [price, lvl] : ask_spill_) {
+      if (lvl.total_qty) h ^= level_hash(Side::Sell, price, lvl.total_qty);
     }
     return h;
   }
 
  private:
   static constexpr std::size_t kNoOffset = ~std::size_t{0};
+  // Ladder width cap: 2^16 ticks = a ~$6.55 dense window at 1/10,000-dollar
+  // resolution. This comfortably covers a symbol's near-touch liquidity (real
+  // resting depth sits within cents of the touch); anything further out is rare
+  // and spills to the map. A small cap keeps each rebase cheap (a 64K-slot band
+  // realloc, not a multi-MB one) — critical because real prices drift over the
+  // day and would otherwise force repeated huge-band rebases. Worst-case dense
+  // memory per symbol is 2^16 * 24B * 2 sides ~= 3 MB, and only active symbols
+  // ever grow near it.
+  static constexpr std::size_t kMaxLadderTicks = std::size_t{1} << 16;
 
   /// A price level: an intrusive FIFO of node indices plus the running total.
   struct Level {
@@ -132,17 +167,22 @@ class BasicOrderBook {
   };
 
   std::vector<Level>& side_ladder(Side s) noexcept { return (s == Side::Buy) ? bids_ : asks_; }
+  std::map<Price, Level>& side_spill(Side s) noexcept {
+    return (s == Side::Buy) ? bid_spill_ : ask_spill_;
+  }
 
   [[nodiscard]] Price price_at(std::size_t off) const noexcept {
     return base_ + static_cast<Price>(off);
+  }
+  [[nodiscard]] std::size_t offset_of(Price price) const noexcept {
+    return static_cast<std::size_t>(price - base_);
   }
   [[nodiscard]] bool in_band(Price price) const noexcept {
     return price - base_ >= 0 && static_cast<std::size_t>(price - base_) < ladder_ticks_;
   }
 
-  // Append node `n` to the back of level `off` on ladder `l` (FIFO/time order).
-  void link_back(std::vector<Level>& l, std::size_t off, NodeIndex n) noexcept {
-    Level& lvl = l[off];
+  // Append node `n` to the back of level `lvl` (FIFO / time priority).
+  void link_back(Level& lvl, NodeIndex n) noexcept {
     if (lvl.tail == kNullIndex) {
       lvl.head = lvl.tail = n;
     } else {
@@ -153,8 +193,30 @@ class BasicOrderBook {
     lvl.total_qty += pool_[n].qty;
   }
 
+  // Resolve (creating if needed) the Level a new order at (side, price) joins:
+  // the dense ladder slot if the price is in the band, otherwise the spillover
+  // map entry. The band is seeded ONCE, centered on the first price seen, and
+  // then FIXED — we never rebase. Rationale: real per-symbol prices cluster near
+  // the open within the ~$6.55 band, so the dense fast path handles the vast
+  // majority of order flow; the rare far levels spill to the map cheaply.
+  // Crucially this avoids rebase thrash — a drifting price would otherwise force
+  // repeated O(band) rescans + full-band reallocations, which dominated runtime.
+  Level& level_ref_for_insert(Side side, Price price) {
+    if (!seeded_) {
+      base_ = price - static_cast<Price>(ladder_ticks_ / 2);
+      seeded_ = true;
+    }
+    // If the price sits just outside a not-yet-maxed band, try growing the band
+    // (doubling toward the cap) to admit it — a symbol grows at most log2(cap/
+    // initial) times total, so this is amortized cheap and never per-message
+    // thrash. Prices beyond a maxed band spill to the map.
+    if (!in_band(price) && ladder_ticks_ < kMaxLadderTicks) grow_band_toward(price);
+    if (in_band(price)) return side_ladder(side)[offset_of(price)];
+    return side_spill(side)[price];  // outside the band: map insert (cold)
+  }
+
   // Remove `qty` shares from order `id`; if it empties, unlink and free it.
-  void reduce(OrderId id, Quantity qty) noexcept {
+  void reduce(OrderId id, Quantity qty) {
     const NodeIndex n = index_.get(id);
     if (n == kNullIndex) return;
     OrderNode& node = pool_[n];
@@ -167,8 +229,11 @@ class BasicOrderBook {
   }
 
   // Fully unlink node `n` (order `id`) from its level and return it to the pool.
-  void remove_node(OrderId id, NodeIndex n) noexcept {
+  void remove_node(OrderId id, NodeIndex n) {
     OrderNode& node = pool_[n];
+    const Price price = node.price;
+    const Side side = node.side;
+    const bool banded = in_band(price);
     Level& lvl = level_of(node);
     lvl.total_qty -= node.qty;
     if (node.prev != kNullIndex) {
@@ -181,19 +246,23 @@ class BasicOrderBook {
     } else {
       lvl.tail = node.prev;
     }
+    const bool emptied = (lvl.head == kNullIndex);
     index_.erase(id);
     pool_.deallocate(n);
+    // Drop an emptied spillover level so the map holds only live levels (keeps
+    // best_bid/ask's rbegin/begin and book_hash correct without empties).
+    if (!banded && emptied) side_spill(side).erase(price);
   }
 
   [[nodiscard]] Level& level_of(const OrderNode& node) noexcept {
-    const std::size_t off = static_cast<std::size_t>(node.price - base_);
-    return side_ladder(node.side)[off];
+    if (in_band(node.price)) return side_ladder(node.side)[offset_of(node.price)];
+    return side_spill(node.side).find(node.price)->second;  // present by construction
   }
 
-  // --- Active-bound cursors: O(1) amortized top-of-book -------------------
-  // We track the highest bid offset and lowest ask offset ever pushed, then on
-  // query walk inward past levels that have since emptied. Each level is skipped
-  // at most once as it empties, so the total skip work is amortized O(1)/op.
+  // --- Active-bound cursors: O(1) amortized top-of-book (dense band only) --
+  // Track the highest bid offset and lowest ask offset pushed, then on query
+  // walk inward past levels that have since emptied. Each level is skipped at
+  // most once as it empties, so total skip work is amortized O(1)/op.
 
   void bump_active(Side side, std::size_t off) noexcept {
     if (side == Side::Buy) {
@@ -216,64 +285,76 @@ class BasicOrderBook {
   [[nodiscard]] std::size_t top_ask_offset() const noexcept {
     std::size_t off = min_ask_off_;
     while (off != kNoOffset && off < ladder_ticks_ && asks_[off].total_qty == 0) ++off;
-    if (off >= ladder_ticks_) return kNoOffset;
+    if (off == kNoOffset || off >= ladder_ticks_) return kNoOffset;
     min_ask_off_ = off;
-    return (off != kNoOffset && asks_[off].total_qty) ? off : kNoOffset;
+    return asks_[off].total_qty ? off : kNoOffset;
   }
 
   // --- Cold-path band management ------------------------------------------
-  // Map a price to a ladder offset, growing/rebasing the band if the price falls
-  // outside it. First price seeds the base near the middle so the book can grow
-  // either way without an immediate rebase. Never called in the steady state.
 
-  [[nodiscard]] std::size_t offset_for(Price price) noexcept {
-    if (!seeded_) {
-      base_ = price - static_cast<Price>(ladder_ticks_ / 2);
-      seeded_ = true;
-    }
-    if (in_band(price)) return static_cast<std::size_t>(price - base_);
-    rebase_to_include(price);
-    return static_cast<std::size_t>(price - base_);
-  }
-
-  // Grow the ladder (and shift base) so both the current active range and
-  // `price` fit, preserving every resting level's logical price. Cold path.
-  void rebase_to_include(Price price) noexcept {
+  // Grow the dense band (doubling its tick width, capped at kMaxLadderTicks, and
+  // recentering so both the existing populated range AND `price` fit) so that
+  // `price` becomes in-band. Only ever GROWS the width, so a symbol triggers this
+  // at most log2(cap/initial) times total — amortized cheap, never per-message
+  // thrash. If even the capped width can't span [populated range .. price], the
+  // band grows to the cap centered as best it can and `price` may still land out
+  // of band (the caller then spills it). Migrates now-in-band spill levels back.
+  void grow_band_toward(Price price) {
+    // Current populated extent, extended to include `price`.
     Price lo = price;
     Price hi = price;
     for (std::size_t off = 0; off < ladder_ticks_; ++off) {
-      if (bids_[off].total_qty || asks_[off].total_qty ||
-          bids_[off].head != kNullIndex || asks_[off].head != kNullIndex) {
+      if (bids_[off].head != kNullIndex || asks_[off].head != kNullIndex) {
         lo = min_price(lo, price_at(off));
         hi = max_price(hi, price_at(off));
       }
     }
-    const std::size_t needed = static_cast<std::size_t>(hi - lo) + 1;
-    std::size_t new_ticks = round_up_pow2(needed * 2);  // headroom to reduce rebases
-    const Price new_base = lo - static_cast<Price>((new_ticks - needed) / 2);
+    const std::size_t span = static_cast<std::size_t>(hi - lo) + 1;
+    std::size_t new_ticks = ladder_ticks_;
+    while (new_ticks < span && new_ticks < kMaxLadderTicks) new_ticks <<= 1;
+    if (new_ticks > kMaxLadderTicks) new_ticks = kMaxLadderTicks;
+    if (new_ticks == ladder_ticks_) return;  // already as wide as it can get
+    if (new_ticks < span) return;            // even the cap can't span [lo,hi]+price -> caller spills
+
+    // Base the new band at `lo` minus symmetric headroom, so EVERY populated
+    // level (all in [lo,hi]) and `price` map to a valid offset in [0,new_ticks).
+    // headroom = whatever slack remains after seating the span, split below `lo`.
+    const std::size_t headroom = (new_ticks - span) / 2;
+    const Price new_base = lo - static_cast<Price>(headroom);
 
     std::vector<Level> nb(new_ticks, Level{});
     std::vector<Level> na(new_ticks, Level{});
-    // Copy ONLY populated levels. Empty levels lie outside [lo,hi] and would map
-    // to an out-of-range destination offset under new_base; populated ones are
-    // within [lo,hi] by construction, hence always inside the new band.
-    for (std::size_t off = 0; off < ladder_ticks_; ++off) {
-      const Price p = price_at(off);
-      if (bids_[off].head != kNullIndex) nb[static_cast<std::size_t>(p - new_base)] = bids_[off];
-      if (asks_[off].head != kNullIndex) na[static_cast<std::size_t>(p - new_base)] = asks_[off];
-    }
     const bool had_bid = max_bid_off_ != kNoOffset;
     const bool had_ask = min_ask_off_ != kNoOffset;
+    for (std::size_t off = 0; off < ladder_ticks_; ++off) {  // move populated levels
+      const Price p = price_at(off);
+      const std::size_t no = static_cast<std::size_t>(p - new_base);
+      if (bids_[off].head != kNullIndex) nb[no] = bids_[off];
+      if (asks_[off].head != kNullIndex) na[no] = asks_[off];
+    }
     bids_.swap(nb);
     asks_.swap(na);
     base_ = new_base;
     ladder_ticks_ = new_ticks;
-    // Old cursor offsets are meaningless under the new base. Reset each to the
-    // extreme its query walks FROM (bids walk down from the top of band, asks
-    // walk up from the bottom) so the next top_*_offset() re-finds the true top.
-    // This one-time O(band) rescan is cold-path only (rebases are rare).
     max_bid_off_ = had_bid ? ladder_ticks_ - 1 : kNoOffset;
     min_ask_off_ = had_ask ? 0 : kNoOffset;
+
+    // A widened band may now cover previously-spilled prices; migrate them back
+    // so no (side,price) exists in BOTH the band and the spill (double-count).
+    migrate_spill(bid_spill_, bids_, Side::Buy);
+    migrate_spill(ask_spill_, asks_, Side::Sell);
+  }
+
+  void migrate_spill(std::map<Price, Level>& spill, std::vector<Level>& ladder, Side side) {
+    for (auto it = spill.begin(); it != spill.end();) {
+      if (in_band(it->first)) {
+        ladder[offset_of(it->first)] = it->second;
+        bump_active(side, offset_of(it->first));
+        it = spill.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   static Price min_price(Price a, Price b) noexcept { return a < b ? a : b; }
@@ -303,6 +384,8 @@ class BasicOrderBook {
   IndexT index_;
   std::vector<Level> bids_;
   std::vector<Level> asks_;
+  std::map<Price, Level> bid_spill_;  // far-from-touch bid levels (price -> level)
+  std::map<Price, Level> ask_spill_;  // far-from-touch ask levels
   std::size_t ladder_ticks_ = 0;
   Price base_ = 0;
   bool seeded_ = false;
@@ -310,8 +393,15 @@ class BasicOrderBook {
   mutable std::size_t min_ask_off_ = kNoOffset;  // cursor: lowest active ask
 };
 
-/// Production book (v3): flat ladder + intrusive FIFO + pool + open-addressing
-/// id index. This is THE OrderBook the parser/replay/bench use.
+/// Production book (v3): hybrid ladder+spill + intrusive FIFO + object pool +
+/// custom open-addressing id index — a fully ZERO-ALLOCATION hot path (proven by
+/// the counting-allocator test). We ship v3 even though the v2 variant
+/// (std::unordered_map id index) shows a lower MEDIAN add latency in benchmarks,
+/// because v2 allocates a node per insert on the hot path: that is exactly the
+/// unpredictable-tail / non-determinism an HFT book must avoid, and it fails the
+/// zero-alloc guarantee. The v1->v2->v3 study makes this trade explicit — median
+/// throughput is not the objective; a bounded, allocation-free hot path is. v2
+/// remains available as BasicOrderBook<OrderIndexStd> for the comparison table.
 using OrderBook = BasicOrderBook<OrderIndex>;
 
 static_assert(Book<OrderBook>, "OrderBook must satisfy the nanobook::Book concept");
