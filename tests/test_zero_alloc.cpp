@@ -76,6 +76,15 @@ void* operator new[](std::size_t n, const std::nothrow_t& tag) noexcept {
   return ::operator new(n, tag);
 }
 
+// These REPLACE the global allocator, so every delete must free what our
+// operator new (std::malloc) returned. gcc's -Wmismatched-new-delete inlines the
+// delegation at -O3 and misreads "operator delete frees a malloc pointer" as a
+// mismatch — a false positive for a whole-program allocator replacement, which
+// the standard mandates pair with our own operator new. Suppress it narrowly.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+#endif
 void operator delete(void* p) noexcept {
   if (p != nullptr) g_free_count.fetch_add(1, std::memory_order_relaxed);
   std::free(p);
@@ -85,6 +94,9 @@ void operator delete(void* p, std::size_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p, std::size_t) noexcept { ::operator delete(p); }
 void operator delete(void* p, const std::nothrow_t&) noexcept { ::operator delete(p); }
 void operator delete[](void* p, const std::nothrow_t&) noexcept { ::operator delete(p); }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace nanobook {
 namespace {

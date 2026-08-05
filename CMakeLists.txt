@@ -109,6 +109,13 @@ nanobook_add_test(test_zero_alloc)
 # assertion in test_zero_alloc (SA-verify gated it behind this macro).
 if(TARGET test_zero_alloc)
   target_compile_definitions(test_zero_alloc PRIVATE NANOBOOK_HAVE_FAST_BOOK)
+  # This TU replaces global operator new/delete (routing through malloc/free) to
+  # count allocations. gcc's -Wmismatched-new-delete (at -O3) false-positives on
+  # that legitimate whole-program allocator swap; disable it for this target on
+  # gcc only. Our own new/delete are correctly paired.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(test_zero_alloc PRIVATE -Wno-mismatched-new-delete)
+  endif()
 endif()
 
 # --- Apps (built once their entry point lands) ------------------------------
