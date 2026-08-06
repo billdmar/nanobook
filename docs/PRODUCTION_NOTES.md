@@ -43,10 +43,13 @@ where nanobook would grow.
   frequency scaling, and pre-fault/huge-page the pools. macOS (this dev machine)
   exposes none of this cleanly, which is a stated reason the numbers here carry a
   variance caveat.
-- **Perf-counter profiling** (`perf stat`, cache-miss / branch-miss / IPC) to close
-  the loop on the cache-friendliness claims. This needs Linux on bare metal with
-  counter access; it is the most valuable missing measurement and is called out
-  honestly rather than faked on a VM.
+- **Perf-counter profiling** (cache-miss / branch-miss / IPC) to close the loop on
+  the cache-friendliness claims. The `nanobook-perf` app (`apps/perf`) wires
+  Linux `perf_event_open` around the book hot loop and reports cache-miss rate and
+  IPC for the flat-ladder book vs the `std::map` reference; on this macOS dev box
+  it prints wall-clock and states plainly that counters need Linux bare metal
+  (never faked). Running it on a Linux host is the remaining step to publish the
+  hardware-counter numbers behind the layout.
 
 ### Correctness & risk at scale
 - **Sharding by symbol** across worker threads is the natural scaling step (see

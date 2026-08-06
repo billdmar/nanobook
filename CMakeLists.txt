@@ -147,6 +147,13 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/apps/match/main.cpp")
   target_link_libraries(nanobook-match PRIVATE nanobook_common)
 endif()
 
+# nanobook-perf: hardware-counter view of the book hot loop (Linux PMU; degrades
+# gracefully elsewhere). Backs the cache-friendliness claims with data.
+if(EXISTS "${CMAKE_SOURCE_DIR}/apps/perf/main.cpp")
+  add_executable(nanobook-perf apps/perf/main.cpp)
+  target_link_libraries(nanobook-perf PRIVATE nanobook_common)
+endif()
+
 foreach(bench bench_parser bench_book)
   if(EXISTS "${CMAKE_SOURCE_DIR}/apps/bench/${bench}.cpp")
     add_executable(${bench} apps/bench/${bench}.cpp)

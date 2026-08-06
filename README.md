@@ -166,6 +166,9 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
 
 # Drive synthetic order flow through the price-time matching engine (seeded):
 ./build/release/nanobook-match --orders 100000 --seed 1
+
+# Hardware-counter view of the hot loop (cache-miss rate + IPC on Linux):
+./build/release/nanobook-perf --ops 5000000
 ```
 
 ## Design highlights

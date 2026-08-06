@@ -395,3 +395,59 @@ initially copied *all* old offsets (including empty ones outside the new `[lo,hi
 band), producing an out-of-band destination index → ASan heap overflow. The fix — copy
 only populated levels, which are within the new band by construction — is exactly the
 class of bug a fast-vs-reference lockstep exists to catch.
+
+## 9. Concurrency — from serial to lock-free sharded
+
+The book itself is single-threaded (that is the right default: no synchronization on
+the hot path). Concurrency is layered *around* it, in three steps that build on one
+another, all producing a book state identical to the serial replay (asserted by
+[`tests/test_pipeline.cpp`](../tests/test_pipeline.cpp) and covered by ThreadSanitizer):
+
+- **The wait-free SPSC ring** ([`src/common/spsc_ring.h`](../src/common/spsc_ring.h)).
+  A single-producer/single-consumer queue with the two indices on separate cache lines
+  (no false sharing) and acquire/release ordering (the element write is visible before
+  the index bump). One sentinel slot distinguishes empty from full without a second
+  atomic. This is the hand-off primitive; nothing on its fast path locks or allocates.
+- **The two-thread pipeline** ([`apps/replay/pipeline.h`](../apps/replay/pipeline.h),
+  `--threaded`). The parser runs on a producer thread and pushes fixed-size POD event
+  records through the ring to a consumer thread that applies them to the book. FIFO
+  order is preserved, so the result matches the serial path exactly.
+- **The symbol-sharded pipeline**
+  ([`apps/replay/sharded_pipeline.h`](../apps/replay/sharded_pipeline.h), `--shards N`).
+  How a real feed handler scales: the producer routes each event by `stock_locate` to
+  one of N worker threads, each owning a **disjoint** set of symbols' books over its own
+  ring. Because a symbol lives on exactly one shard, workers never share book state —
+  no locks, no contention — and per-symbol order is preserved. The combined `book_hash`
+  is the XOR of per-shard hashes, which equals the serial hash (verified across
+  1/2/4/8 shards). The shard count rounds down to a power of two so routing is a mask.
+
+## 10. Matching engine — a separate, live component
+
+[`src/engine/matching_engine.h`](../src/engine/matching_engine.h) is a continuous
+price-time-priority matching engine, deliberately **distinct** from the ITCH replay
+path: an ITCH feed carries explicit `E`/`C` executions, so replay never re-derives
+matches. The engine implements matching from scratch — best-price-first, FIFO within a
+level, partial fills, market vs limit (market remainders drop, limit remainders rest),
+each fill emitted as a `Trade`. It keeps its own price→FIFO ladder as the matching
+source of truth (the `Book` concept exposes only aggregate queries, not per-order
+enumeration) and mirrors every fill/rest into an observable `Book` through the public
+API. It is exercised two ways: unit tests
+([`tests/test_engine.cpp`](../tests/test_engine.cpp)) and the `nanobook-match` app
+([`apps/match`](../apps/match)), which streams seeded aggressive order flow through it
+end to end and prints the resulting trades — so the engine is a runnable, demonstrable
+component, not a decorative one.
+
+## Component map
+
+| Path | Role |
+|------|------|
+| `src/itch/**` | ITCH 5.0 wire decode: mmap framing, big-endian decoders, templated parser. |
+| `src/book/**` | Fast hybrid order book: ladder + spill, intrusive FIFO, pool, open-addressing index, occupancy bitmap. |
+| `src/engine/**` | Price-time matching engine (standalone; §10). |
+| `src/common/**` | Shared vocabulary + primitives: types, clock, histogram, hash, SPSC ring. |
+| `tests/ref_book.h` | The `std::map` reference book (correctness oracle). |
+| `apps/replay` | `nanobook-replay`: session stats / analytics; `--threaded` / `--shards N` pipelines (§9). |
+| `apps/match` | `nanobook-match`: drive synthetic flow through the matching engine (§10). |
+| `apps/bench` | `bench_parser` / `bench_book`: throughput + latency-percentile microbenchmarks. |
+| `apps/perf` | `nanobook-perf`: Linux hardware-counter (cache-miss / IPC) view of the hot loop. |
+| `tools/gen_itch.py` | Seeded synthetic ITCH generator + golden fixture. |
