@@ -141,6 +141,12 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/apps/replay/main.cpp")
   target_include_directories(nanobook-replay PRIVATE "${CMAKE_SOURCE_DIR}")
 endif()
 
+# nanobook-match: drive synthetic order flow through the matching engine.
+if(EXISTS "${CMAKE_SOURCE_DIR}/apps/match/main.cpp")
+  add_executable(nanobook-match apps/match/main.cpp)
+  target_link_libraries(nanobook-match PRIVATE nanobook_common)
+endif()
+
 foreach(bench bench_parser bench_book)
   if(EXISTS "${CMAKE_SOURCE_DIR}/apps/bench/${bench}.cpp")
     add_executable(${bench} apps/bench/${bench}.cpp)

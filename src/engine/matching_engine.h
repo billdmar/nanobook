@@ -1,11 +1,13 @@
 // ===========================================================================
 // matching_engine.h — price-time-priority continuous matching engine.
 //
-// A SEPARATE demonstrable component from the ITCH replay path. Direct ITCH
-// replay never re-derives matches (the feed already carries E/C executions);
-// this engine instead implements continuous matching FROM SCRATCH and is driven
-// by its own synthetic order flow (see tests/test_engine.cpp). The two concerns
-// stay clean: the engine does not consume ITCH.
+// A SEPARATE component from the ITCH replay path. Direct ITCH replay never
+// re-derives matches (the feed already carries E/C executions); this engine
+// instead implements continuous matching FROM SCRATCH. It is driven by synthetic
+// aggressive order flow — unit-tested in tests/test_engine.cpp and exercised
+// end-to-end by the `nanobook-match` app (apps/match), which streams seeded
+// limit + market orders through it and prints the resulting trades. The two
+// concerns stay clean: the engine does not consume ITCH.
 //
 // Design (why two structures):
 //   The `Book` concept (book_api.h) exposes only aggregate queries

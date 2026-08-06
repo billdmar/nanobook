@@ -162,6 +162,9 @@ Replay a real (or synthetic) ITCH feed:
 scripts/get_real_data.sh                       # fetch one full NASDAQ day into data/
 ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats --analytics
 ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats --threaded  # 2-thread pipeline
+
+# Drive synthetic order flow through the price-time matching engine (seeded):
+./build/release/nanobook-match --orders 100000 --seed 1
 ```
 
 ## Design highlights
