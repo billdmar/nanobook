@@ -109,9 +109,9 @@ namespace {
 // used, the assertion below is gated off; pointing this at the fast OrderBook
 // and defining NANOBOOK_HAVE_FAST_BOOK switches the assertion on.
 #if defined(NANOBOOK_HAVE_FAST_BOOK)
-using HotBook = OrderBook;  // SWAP: flip this alias to the fast book type.
+using HotBook = OrderBook;  // the zero-alloc fast book (production build)
 #else
-using HotBook = RefBook;    // Placeholder so the harness compiles + runs now.
+using HotBook = RefBook;    // fallback when the fast book is unavailable (allocates)
 #endif
 
 /// Escape sink: storing through a volatile pointer forces the self-test's

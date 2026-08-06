@@ -115,12 +115,14 @@ void bm_add_latency(benchmark::State& state) {
   }
   state.counters["p50_ns"] = static_cast<double>(hist.p50());
   state.counters["p99_ns"] = static_cast<double>(hist.p99());
-  std::printf("%-28s [add]    p50=%llu ns  p99=%llu ns  max=%llu ns  (n=%llu batch-avg samples)\n",
-              state.name().c_str(),
-              static_cast<unsigned long long>(hist.p50()),
-              static_cast<unsigned long long>(hist.p99()),
-              static_cast<unsigned long long>(hist.max()),
-              static_cast<unsigned long long>(hist.count()));
+  state.counters["p999_ns"] = static_cast<double>(hist.p999());
+  std::printf(
+      "%-28s [add]    p50=%llu ns  p99=%llu ns  p99.9=%llu ns  max=%llu ns  (n=%llu batch-avg)\n",
+      state.name().c_str(), static_cast<unsigned long long>(hist.p50()),
+      static_cast<unsigned long long>(hist.p99()),
+      static_cast<unsigned long long>(hist.p999()),
+      static_cast<unsigned long long>(hist.max()),
+      static_cast<unsigned long long>(hist.count()));
 }
 
 // --- cancel() latency: p50/p99 ----------------------------------------------
@@ -154,12 +156,14 @@ void bm_cancel_latency(benchmark::State& state) {
   }
   state.counters["p50_ns"] = static_cast<double>(hist.p50());
   state.counters["p99_ns"] = static_cast<double>(hist.p99());
-  std::printf("%-28s [cancel] p50=%llu ns  p99=%llu ns  max=%llu ns  (n=%llu batch-avg samples)\n",
-              state.name().c_str(),
-              static_cast<unsigned long long>(hist.p50()),
-              static_cast<unsigned long long>(hist.p99()),
-              static_cast<unsigned long long>(hist.max()),
-              static_cast<unsigned long long>(hist.count()));
+  state.counters["p999_ns"] = static_cast<double>(hist.p999());
+  std::printf(
+      "%-28s [cancel] p50=%llu ns  p99=%llu ns  p99.9=%llu ns  max=%llu ns  (n=%llu batch-avg)\n",
+      state.name().c_str(), static_cast<unsigned long long>(hist.p50()),
+      static_cast<unsigned long long>(hist.p99()),
+      static_cast<unsigned long long>(hist.p999()),
+      static_cast<unsigned long long>(hist.max()),
+      static_cast<unsigned long long>(hist.count()));
 }
 
 // --- best_bid/best_ask (top-of-book) query latency --------------------------
@@ -189,12 +193,14 @@ void bm_tob_latency(benchmark::State& state) {
   }
   state.counters["p50_ns"] = static_cast<double>(hist.p50());
   state.counters["p99_ns"] = static_cast<double>(hist.p99());
-  std::printf("%-28s [tob]    p50=%llu ns  p99=%llu ns  max=%llu ns  (n=%llu batch-avg samples)\n",
-              state.name().c_str(),
-              static_cast<unsigned long long>(hist.p50()),
-              static_cast<unsigned long long>(hist.p99()),
-              static_cast<unsigned long long>(hist.max()),
-              static_cast<unsigned long long>(hist.count()));
+  state.counters["p999_ns"] = static_cast<double>(hist.p999());
+  std::printf(
+      "%-28s [tob]    p50=%llu ns  p99=%llu ns  p99.9=%llu ns  max=%llu ns  (n=%llu batch-avg)\n",
+      state.name().c_str(), static_cast<unsigned long long>(hist.p50()),
+      static_cast<unsigned long long>(hist.p99()),
+      static_cast<unsigned long long>(hist.p999()),
+      static_cast<unsigned long long>(hist.max()),
+      static_cast<unsigned long long>(hist.count()));
 }
 
 // --- End-to-end replay throughput (msgs/sec) --------------------------------

@@ -32,7 +32,7 @@ commands: [`docs/PERF.md`](docs/PERF.md); machine disclosure:
 | Replay throughput | 2.4 M/s → 53 M/s → 35 M/s (v1 → v2 → v3)¹ |
 | Real-day replay (268.7M-msg NASDAQ session) | ~0.8 M/s cold / ~13 M/s warm² |
 | Hot-path heap allocations (shipping v3) | **0** (proven over 200k ops) |
-| Line coverage (`src/book` + `src/engine`) | **98.1%** (≥ 90% required) |
+| Line coverage (`src/book` + `src/engine`) | **98.4%** (≥ 90% required) |
 
 ¹ **v2 (`std::unordered_map` id index) beats v3 (custom open-addressing) on the
 median** — add 12 vs 17 ns, cancel 14 vs ~31 ns, replay 53 vs 35 M/s. **We ship v3
@@ -98,9 +98,12 @@ that the performance numbers are trustworthy.
   `book_hash = 2085432840951497505`.
 - **Fuzzing** — the ITCH parser survives **67.7M libFuzzer executions, 0 crashes**
   under ASan + UBSan: the wire-decode-never-overreads safety property.
-- **Sanitizers** — ASan / UBSan / TSan clean (TSan covers the lock-free SPSC ring).
+- **Sanitizers** — ASan / UBSan / TSan clean. TSan covers the optional threaded
+  replay pipeline (parser and book on separate threads, handed off over a
+  lock-free SPSC ring), which is asserted to reach a book state identical to the
+  single-threaded path.
 - **Determinism** — replaying the same stream always yields the same final book hash.
-- **Coverage** — **98.1%** line coverage on `src/book` + `src/engine` (llvm-cov),
+- **Coverage** — **98.4%** line coverage on `src/book` + `src/engine` (llvm-cov),
   against a ≥ 90% requirement.
 - **CI** — GitHub Actions, gcc-13 + clang × release + asan, all green.
 
@@ -158,6 +161,7 @@ Replay a real (or synthetic) ITCH feed:
 ```bash
 scripts/get_real_data.sh                       # fetch one full NASDAQ day into data/
 ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats --analytics
+./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats --threaded  # 2-thread pipeline
 ```
 
 ## Design highlights
@@ -175,12 +179,18 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
   far-from-touch levels spill into a per-side `std::map`. A pure dense ladder can't
   span a real equity price range (one symbol's span was ~2 billion ticks) — the
   hybrid keeps the common case cache-resident and the long tail correct.
-- **Two books, one frozen contract.** A `std::map` oracle and the fast hybrid book
+- **Two books, one shared contract.** A `std::map` oracle and the fast hybrid book
   both satisfy a compile-time `Book` concept, so they run in lockstep with no shared
   memory layout — the fast book can't be "accidentally right".
+- **Optional lock-free threaded pipeline.** `--threaded` runs the parser and the
+  book on separate threads, handed off over a wait-free single-producer/
+  single-consumer ring (`src/common/spsc_ring.h`, cache-line-isolated head/tail,
+  acquire/release ordering). It is asserted to produce a book state identical to
+  the serial path and is exercised under ThreadSanitizer (`tests/test_pipeline.cpp`).
 - **Honest performance engineering.** Every number is measured on a disclosed (busy,
-  ±20%) machine and reproducible by one documented command; the deliberate
-  v2-median-vs-v3-zero-alloc trade is reported and explained rather than hidden.
+  ±20%) machine and reproducible by one documented command; latency is reported
+  with tails (p99.9), and the deliberate v2-median-vs-v3-zero-alloc trade is
+  explained rather than hidden.
 
 ## Documentation
 

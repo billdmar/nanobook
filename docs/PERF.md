@@ -64,11 +64,11 @@ Measured on the machine above (a corporate laptop that never fully idles —
 background security agents hold load1 ≈ 4; values are the stable low end across
 repeated runs, so treat them as ±20%, not exact):
 
-| Stage | replay msgs/sec | add p50 | add p99 | cancel p50 | ToB p50 | hot-path alloc? |
-|-------|----------|---------|---------|------------|---------|-----------------|
-| v1 RefBook (`std::map`)          |  2.4 M/s | 33 ns | 41 ns | 28 ns | 1 ns | yes (per node) |
-| v2 ladder + `unordered_map`      |  53 M/s  | 12 ns | 13 ns | 14 ns | <1 ns | yes (per id insert) |
-| **v3 ladder + open-addr (ship)** |  35 M/s  | 17 ns | 19 ns | ~31 ns | <1 ns | **NO (zero-alloc)** |
+| Stage | replay msgs/sec | add p50 | add p99 | add p99.9 | cancel p50 | ToB p50 / p99.9 | hot-path alloc? |
+|-------|----------|---------|---------|-----------|------------|-----------------|-----------------|
+| v1 RefBook (`std::map`)          |  2.4 M/s | 31 ns | 39 ns | 67 ns | 25 ns | 1 ns / 1 ns  | yes (per node) |
+| v2 ladder + `unordered_map`      |  53 M/s  | 13 ns | 17 ns | 63 ns | 14 ns | <1 ns / <1 ns | yes (per id insert) |
+| **v3 ladder + open-addr (ship)** |  35 M/s  | 17 ns | 23 ns | 79 ns | ~35 ns | <1 ns / 1 ns | **NO (zero-alloc)** |
 
 Reading the table honestly — this is the interesting part:
 
@@ -93,11 +93,18 @@ Reading the table honestly — this is the interesting part:
   tombstone-with-periodic-rehash / Robin-Hood probe to also win the median
   without giving up zero-alloc. (See [`docs/DESIGN_NOTES.md`](DESIGN_NOTES.md).)
 
-`ToB p50 < 1 ns` (v2/v3): the batch-averaged per-op cost fell below the ~10 ns
-timer read resolution even after 256× amortization — top-of-book is O(1)
-(array index + occupancy-bitmap highest/lowest-set-bit), reported as "<1 ns", not
-"0". v3's `cancel` tail is its
-weak spot (backward-shift delete); `add`/ToB are its strengths.
+**Tails (p99.9) are shown because they are what an HFT book lives or dies on.**
+The headline is not the median — it is that v3's tail is *bounded and
+allocation-free*. v2's median and even its benchmarked tail can look competitive
+on a warm, uncontended heap, but every id insert calls the allocator, so under
+real memory pressure its tail is at the mercy of `malloc`; v3 never touches the
+heap on the hot path (proven: 0 allocations over 200k ops), so its tail is a
+property of the data structures, not the allocator. `ToB p50/p99.9 < 1 ns` (v2/v3):
+the batch-averaged per-op cost fell below the ~10 ns timer read resolution even
+after 256× amortization — top-of-book is O(1) (array index + occupancy-bitmap
+highest/lowest-set-bit) and stays O(1) at the tail, reported as "<1 ns", not "0".
+v3's `cancel` tail is its known weak spot (backward-shift delete); `add`/ToB are
+its strengths.
 
 _Command:_
 `cmake --build --preset release --target bench_book && ./build/release/bench_book --benchmark_min_time=2s`
