@@ -106,6 +106,7 @@ nanobook_add_test(test_differential)
 nanobook_add_test(test_determinism)
 nanobook_add_test(test_zero_alloc)
 nanobook_add_test(test_level_bitmap)
+nanobook_add_test(test_perf_guard)
 # The fast OrderBook (src/book) now exists, so switch on the real zero-alloc
 # assertion in test_zero_alloc (gated behind this macro).
 if(TARGET test_zero_alloc)

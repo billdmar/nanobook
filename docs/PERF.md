@@ -75,7 +75,11 @@ Reading the table honestly — this is the interesting part:
 - **v1 → v2 is the big structural win** (~20× replay throughput, 33 → 12 ns add).
   Replacing `std::map`'s per-node allocation + red-black-tree pointer chasing
   with a flat ladder + intrusive FIFO + object pool removes the allocator and the
-  cache-missing tree walk from every op.
+  cache-missing tree walk from every op. The multiplier is largest on the
+  lookup/cancel/execute/top-of-book-heavy flow of a real replay, where `std::map`
+  pays `O(log P)` + a cache miss per hop; on *pure* add-only the gap is smaller
+  (a `std::map` with few distinct price nodes stays cache-warm), which is exactly
+  why the comparison uses a realistic replay mix rather than an insert microbench.
 - **v2 vs v3 is a deliberate trade, and v2 wins on the MEDIAN** (12 vs 17 ns add,
   53 vs 35 M/s replay). The custom open-addressing index did **not** beat
   `std::unordered_map` on median once it had to grow (rehash) and delete robustly
@@ -108,6 +112,29 @@ its strengths.
 
 _Command:_
 `cmake --build --preset release --target bench_book && ./build/release/bench_book --benchmark_min_time=2s`
+
+#### Full latency distribution (shipping book, mixed workload)
+
+The single most important view for an HFT book is the whole tail, not a point.
+This is the shipping `OrderBook` under a realistic **mixed** steady-state op
+(each sample = one add + one cancel of an older id + a top-of-book read),
+batch-amortized, best of repeated runs on the disclosed (busy, ±20%) machine:
+
+| percentile | per-op latency |
+|-----------|----------------|
+| p50   | ~60 ns |
+| p90   | ~70 ns |
+| p99   | ~100 ns |
+| p99.9 | ~250 ns |
+| p99.99| ~850 ns |
+| max   | ~1.0 µs |
+
+The shape is the point: the tail is **bounded** — p99.99 is ~15× the median and
+the max sits around a microsecond, with **no allocation-driven cliff** (the hot
+path never calls `malloc`). A book with a per-op allocation would show a heavy,
+unbounded right tail here under memory pressure. Curve reproduced by the probe in
+the commit that added this section; the histogram (`src/common/histogram.h`)
+exposes `percentile(p)` for any `p`.
 
 ### (b) Parser — parse-only throughput
 

@@ -199,6 +199,8 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
 - [`docs/PERF.md`](docs/PERF.md) — measurement methodology + results tables.
 - [`docs/ENV.md`](docs/ENV.md) — machine + toolchain disclosure.
 - [`docs/DESIGN_NOTES.md`](docs/DESIGN_NOTES.md) — engineering decisions & rationale.
+- [`docs/PRODUCTION_NOTES.md`](docs/PRODUCTION_NOTES.md) — what a production feed
+  handler adds (kernel bypass, NUMA, hardware timestamps, sharding) and the roadmap.
 
 ## License
 
