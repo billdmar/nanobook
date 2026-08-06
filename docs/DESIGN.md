@@ -1,12 +1,11 @@
 # nanobook — design rationale
 
-The "why" document: the reasoning a candidate defends on a whiteboard. It records
-what was decided and the trade-off behind each decision. Contract headers were
-frozen up front and the build is complete through real-data replay, so this
-file describes the shipping design as built — every data-structure claim points at
-the file that implements it. Broader engineering decisions (CI, data day,
-fan-out mechanism, the measured verdicts) live separately in
-[`docs/DECISIONS.md`](DECISIONS.md).
+The "why" document. It records what was decided and the trade-off behind each
+decision. Contract headers were frozen up front and the design is complete through
+real-data replay, so this file describes the shipping design as built — every
+data-structure claim points at the file that implements it. Broader engineering
+decisions (CI, choice of data day, the measured verdicts) and their rationale live
+separately in [`docs/DESIGN_NOTES.md`](DESIGN_NOTES.md).
 
 Measured numbers are never inlined here — they live in [`docs/PERF.md`](PERF.md),
 reproducible by one documented command each.
@@ -281,8 +280,8 @@ Three converging checks:
 - **Golden:** the C++ parser + per-symbol RefBooks reparse the committed feed and
   must reproduce the generator's per-type counts and final `book_hash` — three
   independent implementations (Python generator, C++ parser, C++ RefBook) agreeing on
-  one 64-bit number. The G1 golden was regenerated on the canonical FNV constant to
-  `book_hash = 2085432840951497505` (see [`docs/DECISIONS.md`](DECISIONS.md) for the
+  one 64-bit number. The golden fixture was regenerated on the canonical FNV constant to
+  `book_hash = 2085432840951497505` (see [`docs/DESIGN_NOTES.md`](DESIGN_NOTES.md) for the
   constant-reconciliation story).
 - **Property (≥ 1M msgs):** 50 seeds × 20,000 lifecycle-valid ops through RefBook,
   each op checked for never-crossed, quantity conservation, and hash determinism.
@@ -367,7 +366,7 @@ not median throughput; it is a **bounded, allocation-free hot path**, and only v
 delivers it. The documented next optimization is a tombstone-with-periodic-rehash or
 Robin-Hood probe to also win the median without giving up zero-alloc. Exact numbers and
 the reproducing command are in [`docs/PERF.md`](PERF.md); the full reasoning trail is in
-[`docs/DECISIONS.md`](DECISIONS.md).
+[`docs/DESIGN_NOTES.md`](DESIGN_NOTES.md).
 
 ---
 

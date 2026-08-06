@@ -1,7 +1,8 @@
 // ===========================================================================
-// histogram.h — a log-linear latency histogram for nanosecond samples.
+// histogram.h — a log-linear latency histogram for nanosecond samples; a small
+// shared utility the benchmarks build on.
 //
-// A log-linear latency histogram for nanosecond samples: cheap O(1) record on
+// Cheap O(1) record on
 // the hot path, percentile queries (p50/p90/p99/p99.9/max) on the cold path.
 //
 // Design: buckets are grouped by power-of-two magnitude ("bins"), and each bin

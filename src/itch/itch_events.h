@@ -1,10 +1,10 @@
 // ===========================================================================
-// itch_events.h — the decoded event structs the parser emits.
+// itch_events.h — the decoded event structs the parser emits, and part of the
+// interface contract book/engine code depends on; change it deliberately.
 //
-// The DECODED event structs the parser emits to a handler. This is the seam
-// that decouples the ITCH wire format (packed, big-endian, in src/itch/
-// src/itch/messages.h) from book/engine logic (which consumes only
-// these clean host-endian structs). The book never sees a raw byte.
+// This is the seam that decouples the ITCH wire format (packed, big-endian, in
+// src/itch/messages.h) from book/engine logic (which consumes only these clean
+// host-endian structs). The book never sees a raw byte.
 //
 // Each struct corresponds to a NASDAQ TotalView-ITCH 5.0 message type. Field
 // semantics cite the spec; messages.h maps wire bytes -> these.

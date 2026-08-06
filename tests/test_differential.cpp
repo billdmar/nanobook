@@ -1,8 +1,8 @@
 // ===========================================================================
-// test_differential.cpp — the parser+book integration test.
+// test_differential.cpp — the cross-implementation integration test.
 //
-// Wires the templated parser to RefBook and proves three
-// independent implementations of the ITCH 5.0 semantics agree:
+// Wires the templated parser to RefBook and proves three independent
+// implementations of the ITCH 5.0 semantics agree:
 //   1. GOLDEN: parse the committed golden feed (produced by tools/gen_itch.py,
 //      a Python generator written independently of the C++ parser), rebuild the
 //      book, and assert BOTH the per-type message counts AND the final
@@ -17,10 +17,10 @@
 // The book_hash layout is symbol-free (side|price|qty) per level, XORed across
 // levels; the multi-symbol golden hash is the XOR of each symbol's single-symbol
 // RefBook hash (XOR is associative), which is exactly what gen_itch.py computes.
-// See docs/DECISIONS.md for how that reconciliation was reached.
+// See docs/DESIGN_NOTES.md for how that reconciliation was reached.
 // ===========================================================================
 #include "book/book_api.h"
-#include "book/order_book.h"  // the fast book under test (G2 lockstep)
+#include "book/order_book.h"  // the fast book under test (lockstep)
 #include "common/types.h"
 #include "itch/itch_events.h"
 #include "itch/parser.h"
@@ -107,8 +107,9 @@ class MultiSymbolBooks {
 };
 
 // --- Minimal counts.json reader --------------------------------------------
-// The generator's counts.json is small and fixed; rather than add a
-// JSON dependency (an anti-goal), pull just the scalar fields we assert on.
+// The generator's counts.json is small and fully controlled by this project;
+// rather than add a JSON dependency (an anti-goal), pull just the scalar fields
+// we assert on.
 struct GoldenExpectations {
   std::uint64_t total_messages = 0;
   std::uint64_t book_hash = 0;
@@ -435,7 +436,7 @@ TEST(Property, InvariantsHoldOverManySeeds) {
 }
 
 // =========================================================================
-// 3. LOCKSTEP fast-vs-reference differential (G2) — the fast-book proof
+// 3. LOCKSTEP fast-vs-reference differential — the fast-book proof
 // =========================================================================
 // Drive an IDENTICAL, lifecycle-valid op stream into both RefBook (oracle) and
 // the fast OrderBook, and after every op compare best_bid/best_ask and the

@@ -1,5 +1,5 @@
 // Smoke test — guarantees a green build and CI pipeline from the very first
-// commit. Real coverage arrives with the Wave-1 test suites.
+// commit. Real coverage arrives with the full test suites.
 #include <gtest/gtest.h>
 
 TEST(Smoke, BuildSystemWorks) { EXPECT_EQ(2 + 2, 4); }

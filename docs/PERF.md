@@ -1,9 +1,9 @@
 # nanobook — performance
 
-> **Status: G2 numbers filled** (book v1→v2→v3 + parser), measured on a quiesced
-> machine (load1 ≈ 2.3, Spotlight excluded from the repo). The real-day replay
-> row (c) is filled at G3. **No number appears here until it has been measured on
-> this machine, this run, by the documented command.** Never a fabricated value.
+> **Status: complete** — book v1→v2→v3, parser, and the real-day replay row (c),
+> measured on a quiesced machine (load1 ≈ 2.3, Spotlight excluded from the repo).
+> **No number appears here until it has been measured on this machine, this run,
+> by the documented command.** Never a fabricated value.
 
 Machine: Apple M4 (4 performance + 6 efficiency cores), macOS 26.5, 16 GiB.
 Release build: **Apple clang 21** via the `release` CMake preset (`-O3`, LTO,
@@ -91,7 +91,7 @@ Reading the table honestly — this is the interesting part:
   a **bounded, allocation-free hot path**, and v3 delivers it (proven: 0 allocs
   over 200k hot ops). The documented next optimization is a
   tombstone-with-periodic-rehash / Robin-Hood probe to also win the median
-  without giving up zero-alloc. (See [`docs/DECISIONS.md`](DECISIONS.md).)
+  without giving up zero-alloc. (See [`docs/DESIGN_NOTES.md`](DESIGN_NOTES.md).)
 
 `ToB p50 < 1 ns` (v2/v3): the batch-averaged per-op cost fell below the ~10 ns
 timer read resolution even after 256× amortization — top-of-book is O(1)
@@ -123,7 +123,7 @@ _Command:_
 
 Full parse → book mutation over a real NASDAQ trading day (**12302019**, Dec 30
 2019; the smallest full day on the NASDAQ EMI index — see
-[`docs/DECISIONS.md`](DECISIONS.md)). This is the production v3 book building
+[`docs/DESIGN_NOTES.md`](DESIGN_NOTES.md)). This is the production v3 book building
 every symbol's book from the raw ITCH feed.
 
 | Metric | Value |

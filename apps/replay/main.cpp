@@ -1,5 +1,5 @@
 // ===========================================================================
-// main.cpp — nanobook-replay CLI (cold path).
+// main.cpp — nanobook-replay CLI (apps/replay, cold path).
 //
 // Streams a NASDAQ TotalView-ITCH 5.0 file through the templated parser
 // (src/itch/parser.h) into a per-symbol book-building handler (replay_handler.h)

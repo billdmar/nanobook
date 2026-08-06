@@ -1,5 +1,5 @@
 // ===========================================================================
-// fuzz_parser.cpp — libFuzzer harness for the ITCH stream parser (SA-fuzz).
+// fuzz_parser.cpp — libFuzzer harness for the ITCH stream parser.
 //
 // WHAT IT FUZZES
 //   nanobook::itch::parse_span(handler, byte_span) — the whole framing +

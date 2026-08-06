@@ -1,11 +1,11 @@
 // ===========================================================================
 // messages.h — NASDAQ TotalView-ITCH 5.0 wire decode.
 //
-// Maps raw big-endian wire bytes -> the clean host-endian structs frozen in
+// Maps raw big-endian wire bytes -> the clean host-endian structs defined in
 // itch_events.h. This is the ONLY place the byte layout of the wire lives; the
 // book/engine never see a raw byte.
 //
-// Design rules (hot path):
+// Design rules (hot path; see docs/DESIGN_NOTES.md):
 //   - Decode is pure pointer arithmetic + struct fills: NO heap, NO exceptions,
 //     NO virtual dispatch. Every decode_* is `noexcept` and allocation-free.
 //   - Portable big-endian reads: we assemble multi-byte fields byte-by-byte via
@@ -99,7 +99,7 @@ inline constexpr std::size_t kBodyLen_Trade = 43;                   // 'P' §4.5
 inline constexpr std::size_t kBodyLen_CrossTrade = 39;              // 'Q' §4.5.2 (wire 40)
 
 // ---------------------------------------------------------------------------
-// Decoders: raw body bytes -> frozen event struct. Caller guarantees
+// Decoders: raw body bytes -> decoded event struct. Caller guarantees
 // `body` has at least the matching kBodyLen_* bytes (parser bounds-checks).
 // ---------------------------------------------------------------------------
 

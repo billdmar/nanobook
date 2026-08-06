@@ -24,19 +24,17 @@ The script:
 No percentage is hardcoded — the number is whatever `llvm-cov` measures on the
 current tree.
 
-## What is gated
+## The coverage requirement
 
-Line coverage of **`src/book` + `src/engine`** is held at >= 90%, measured
-by this script, which only *reports* the number;
-the >= 90% bar itself is enforced elsewhere in the build. The exact
-check is:
+The project requires **line coverage of `src/book` + `src/engine` of >= 90%**.
+The script only *reports* the number; check it against that threshold:
 
 ```sh
 bash scripts/coverage.sh   # read the "src/book+src/engine line coverage: NN.N%" line
 ```
 
 `src/book` may read low or `N/A` until the fast `OrderBook` and its tests land;
-that is expected pre-G2, not a script error.
+that is expected early on, not a script error.
 
 ## Toolchain matching (macOS caveat)
 

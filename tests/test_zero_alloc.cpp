@@ -1,12 +1,11 @@
 // ===========================================================================
-// test_zero_alloc.cpp — the hot-path "zero heap allocation" guarantee (SA-verify).
+// test_zero_alloc.cpp — the hot-path "zero heap allocation" guarantee.
 //
-// The hardest structural claim is that the FAST OrderBook (src/book)
-// does NO heap allocation on the hot path
-// (add/cancel/execute/replace + best_bid/ask). This test proves that with a
-// counting global operator new/delete: it snapshots the process-wide allocation
-// count, runs a tight hot-path loop AFTER a warmup, and asserts the count did
-// not move.
+// The hardest structural claim is that the FAST OrderBook (src/book) does NO
+// heap allocation on the hot path (add/cancel/execute/replace + best_bid/ask).
+// This test proves that with a counting global operator new/delete: it
+// snapshots the process-wide allocation count, runs a tight hot-path loop AFTER
+// a warmup, and asserts the count did not move.
 //
 // WHY IT SKIPS TODAY (honest state, not a fake pass): the fast OrderBook is not
 // ready yet, so `HotBook` is aliased to RefBook, which uses std::map/std::deque
@@ -17,12 +16,12 @@
 //   * The zero-alloc assertion runs only when NANOBOOK_HAVE_FAST_BOOK is
 //     defined; otherwise the test GTEST_SKIPs with a clear message.
 //
-// HOW TO TURN IT ON, once the fast book exists:
+// HOW THE REAL ASSERTION IS TURNED ON, once src/book exists:
 //   1. Point `HotBook` at the fast book (the `#if defined(NANOBOOK_HAVE_FAST_BOOK)`
 //      branch of the alias below — swap the include + `using HotBook`).
 //   2. Define NANOBOOK_HAVE_FAST_BOOK (e.g. target_compile_definitions on this
 //      test in CMakeLists.txt, or -DNANOBOOK_HAVE_FAST_BOOK).
-//   Both live in ONE place each, flagged with `TODO:` comments below.
+//   Both live in ONE place each, flagged with `SWAP:` comments below.
 //
 // CAUTION: replacing global operator new/delete affects the WHOLE binary,
 // including gtest. The overrides here only COUNT (via relaxed atomics) and never
@@ -34,7 +33,7 @@
 
 #include "ref_book.h"
 #if defined(NANOBOOK_HAVE_FAST_BOOK)
-#include "book/order_book.h"  // real fast-book header (adjust path if named otherwise).
+#include "book/order_book.h"  // SWAP: real fast-book header (adjust path if named otherwise).
 #endif
 
 #include <gtest/gtest.h>
@@ -106,11 +105,11 @@ namespace {
   return g_alloc_count.load(std::memory_order_relaxed);
 }
 
-// The book under the zero-alloc microscope. Today it is RefBook (which
-// allocates), so the assertion below is gated off; swap this to the fast
-// OrderBook and defines NANOBOOK_HAVE_FAST_BOOK to switch the assertion on.
+// The book under the zero-alloc microscope. When RefBook (which allocates) is
+// used, the assertion below is gated off; pointing this at the fast OrderBook
+// and defining NANOBOOK_HAVE_FAST_BOOK switches the assertion on.
 #if defined(NANOBOOK_HAVE_FAST_BOOK)
-using HotBook = OrderBook;  // flip this alias to the fast book type.
+using HotBook = OrderBook;  // SWAP: flip this alias to the fast book type.
 #else
 using HotBook = RefBook;    // Placeholder so the harness compiles + runs now.
 #endif

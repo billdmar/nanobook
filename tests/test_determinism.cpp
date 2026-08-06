@@ -4,12 +4,12 @@
 // A book must be a pure function of its input stream: the same ITCH feed
 // replayed any number of times must produce byte-identical final state. This is
 // the property that lets us trust a single recorded book_hash as an oracle, and
-// that a fast book can be swapped in (G2) and checked against one number.
+// that a fast book can be swapped in and checked against one number.
 //
 // Here we replay the committed golden feed repeatedly through independent
 // per-symbol RefBook sets and assert every run's book_hash is identical. (The
-// fast-vs-ref lockstep and the streamed-vs-whole-buffer equivalence land at G2
-// alongside the src/book OrderBook.)
+// fast-vs-ref lockstep and the streamed-vs-whole-buffer equivalence live with
+// the src/book OrderBook.)
 // ===========================================================================
 #include "common/types.h"
 #include "itch/itch_events.h"

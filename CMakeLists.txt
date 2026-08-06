@@ -3,9 +3,9 @@ project(nanobook LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
 # nanobook — C++20 NASDAQ ITCH 5.0 limit order book + matching engine.
-# Single source of truth for the build. New source and test files just
-# need to land in their directory; the guarded blocks below
-# pick them up automatically on the next configure.
+# Single source of truth for the build. Source and test files are picked up
+# automatically by the guarded blocks below on the next configure, so new
+# files just need to land in their directory.
 # ---------------------------------------------------------------------------
 
 set(CMAKE_CXX_STANDARD 20)
@@ -80,8 +80,8 @@ set(NANOBOOK_GOLDEN_COUNTS "${CMAKE_SOURCE_DIR}/data/golden/small_3sym_10k.count
 configure_file("${CMAKE_SOURCE_DIR}/tests/golden_paths.h.in"
                "${CMAKE_BINARY_DIR}/generated/golden_paths.h" @ONLY)
 
-# Register a gtest executable if its source file exists yet.
-# New files are picked up automatically on the next configure.
+# Register a gtest executable if its source file exists yet, so a new test
+# file is built simply by dropping it into tests/.
 # The generated golden_paths.h is on the include path for every test target.
 function(nanobook_add_test name)
   set(src "${CMAKE_SOURCE_DIR}/tests/${name}.cpp")
@@ -98,7 +98,7 @@ add_executable(smoke_test tests/smoke_test.cpp)
 target_link_libraries(smoke_test PRIVATE nanobook_common GTest::gtest_main)
 gtest_discover_tests(smoke_test)
 
-# --- Wave-1+ test targets (built once their source lands) -------------------
+# --- Test targets (built once their source lands) ---------------------------
 nanobook_add_test(test_common)
 nanobook_add_test(test_parser)
 nanobook_add_test(test_engine)
@@ -107,7 +107,7 @@ nanobook_add_test(test_determinism)
 nanobook_add_test(test_zero_alloc)
 nanobook_add_test(test_level_bitmap)
 # The fast OrderBook (src/book) now exists, so switch on the real zero-alloc
-# assertion in test_zero_alloc (SA-verify gated it behind this macro).
+# assertion in test_zero_alloc (gated behind this macro).
 if(TARGET test_zero_alloc)
   target_compile_definitions(test_zero_alloc PRIVATE NANOBOOK_HAVE_FAST_BOOK)
   # This TU replaces global operator new/delete (routing through malloc/free) to

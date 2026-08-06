@@ -2,10 +2,10 @@
 // parser.h — templated ITCH stream parser.
 //
 // Drives a byte stream through the framing reader (mmap_reader.h), decodes each
-// in-scope message (messages.h) into a frozen event struct (itch_events.h), and
+// in-scope message (messages.h) into a decoded event struct (itch_events.h), and
 // dispatches it to a HANDLER via `handler.on_event(const Event&)`.
 //
-// Design (see book_api.h):
+// Design (see docs/DESIGN_NOTES.md + book_api.h):
 //   - Templated on the handler, NOT virtual dispatch — the whole parse->apply
 //     path inlines. See `HandlesEvent<H,E>` in book_api.h.
 //   - A handler need NOT implement every on_event overload. We detect at

@@ -53,6 +53,5 @@ deterministically against the same binary:
 ./build/fuzz/fuzz_parser crash-<sha1>
 ```
 
-The sanitizer stack trace names the failing decode / read. Report the crashing
-input and stack to the parser code — do not modify the harness to
-hide it.
+The sanitizer stack trace names the failing decode / read. Fix the crashing
+input's root cause in `src/itch` — do not modify the harness to hide it.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ===========================================================================
-# coverage.sh — line-coverage report for src/book + src/engine (SA-verify).
+# coverage.sh — line-coverage report for src/book + src/engine.
 #
-# Line coverage of src/book + src/engine is held at >= 90%. This script
-# builds the `coverage` preset
+# Line coverage of src/book + src/engine is held at >= 90%. This script builds
+# the `coverage` preset
 # (source-based llvm-cov: -fprofile-instr-generate -fcoverage-mapping -O0 -g),
 # runs every gtest binary to emit .profraw, merges them with llvm-profdata, and
 # prints BOTH the full llvm-cov table AND a single parsed line:
@@ -12,9 +12,9 @@
 # (via `llvm-cov export -summary-only` JSON — robust, no directory-filter arg).
 #
 # NO percentage is hardcoded: the number is whatever llvm-cov measures right
-# now. The >= 90% bar itself is enforced elsewhere, not here — this script
-# is the reusable measurement tool. src/book may read low/0% until the fast
-# OrderBook and its tests land; that is expected and not an error here.
+# now. This script only measures; enforcing the >= 90% bar happens elsewhere.
+# src/book may read low/0% until the fast OrderBook and its tests land; that is
+# expected and not an error here.
 #
 # TOOLCHAIN MATCHING: the profraw instrumentation format is tied to the COMPILER
 # that built the coverage preset. We read that compiler from CMakeCache and pick

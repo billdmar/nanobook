@@ -1,4 +1,4 @@
-// Unit tests for the src/common/ infrastructure owned by SA-common:
+// Unit tests for the src/common/ infrastructure:
 // the SPSC ring buffer, the FNV/splitmix hash helpers, and light sanity checks
 // on the frozen histogram/clock headers. The multithreaded ring test is the
 // one the TSan preset validates.

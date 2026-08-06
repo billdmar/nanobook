@@ -1,10 +1,11 @@
 // ===========================================================================
-// types.h — the shared type vocabulary for the whole project.
+// types.h — the shared type vocabulary for the whole project, and part of the
+// interface contract every layer depends on; change it deliberately.
 //
-// The shared type vocabulary for the whole project: the price/quantity/side/
-// order-id types every layer speaks, plus the Trade struct the matching engine
-// emits. Keeping these in one frozen header is what lets the parser, both book
-// implementations, and the engine be built independently and still interlock.
+// The price/quantity/side/order-id types every layer speaks, plus the Trade
+// struct the matching engine emits. Keeping these in one stable header is what
+// lets the parser, both book implementations, and the engine be built
+// independently and still interlock.
 //
 // Units follow the NASDAQ TotalView-ITCH 5.0 spec (§1.2, §4):
 //   - Prices are integers in 1/10,000-dollar units (4 implied decimals):

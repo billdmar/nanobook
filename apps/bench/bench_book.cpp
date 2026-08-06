@@ -2,9 +2,9 @@
 // bench_book.cpp — order-book microbenchmarks + end-to-end replay throughput.
 //
 // Written against the frozen `Book` CONCEPT (src/book/book_api.h), so it binds
-// to any conforming book with a one-line type-alias swap. It is instantiated on
-// RefBook today; changing the single `using BenchBook = ...` line
-// below to the fast OrderBook and re-runs — no other edit needed.
+// to any conforming book with a one-line type-alias swap: change the single
+// `using BenchBook = ...` line below to point at a different book and re-run —
+// no other edit needed.
 //
 // Two measurement tools, chosen deliberately (see docs/PERF.md):
 //   - Latency percentiles (p50/p99, ToB query): the frozen Histogram + now_ns().
@@ -23,9 +23,8 @@
 // region: books are pre-populated and inputs precomputed before timing starts.
 //
 // IMPORTANT: this file PRODUCES numbers at runtime; it hardcodes none. Real
-// numbers are measured on a quiesced machine (see the command in the
-// final report). Any number printed during a smoke run on a busy machine is
-// throwaway.
+// numbers are measured on a quiesced machine. Any number printed during a
+// smoke run on a busy machine is throwaway.
 // ===========================================================================
 #include "book/book_api.h"
 #include "common/clock.h"

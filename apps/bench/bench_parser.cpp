@@ -12,8 +12,7 @@
 // The buffer is built ONCE (function-local static) so it is outside every timed
 // region — the hot loop does pure decode + dispatch with no allocation. We
 // report msgs/sec via a google-benchmark rate counter; run this on a quiesced
-// machine to get a real number (see the header comment in bench_book.cpp for
-// the G2 command).
+// machine to get a real number.
 // ===========================================================================
 #include "itch/mmap_reader.h"
 #include "itch/messages.h"

@@ -1,7 +1,7 @@
 // Tests for the reference oracle book (tests/ref_book.h) and the from-scratch
-// price-time matching engine (src/engine/matching_engine.h), both owned by
-// its own module. RefBook is the differential oracle, so its correctness and its
-// order-independent book_hash() are covered exhaustively here; the engine's
+// price-time matching engine (src/engine/matching_engine.h). RefBook is the
+// differential oracle, so its correctness and its order-independent
+// book_hash() are covered exhaustively here; the engine's
 // tests pin the matching semantics (best-price-first, FIFO, partial fills,
 // resting remainder, market sweep, and the ITCH 'U' replace = lose-priority).
 #include <gtest/gtest.h>

@@ -11,7 +11,7 @@ nanobook reconstructs a live limit order book from a real NASDAQ ITCH 5.0 feed a
 matches against it with price-time priority, on a hot path with zero heap
 allocation, zero exceptions, and zero virtual dispatch. It ships with a
 verification stack — differential testing against a `std::map` oracle, fuzzing,
-sanitizers, determinism replays, and a coverage gate — strong enough to trust the
+sanitizers, determinism replays, and a coverage check — strong enough to trust the
 performance numbers.
 
 ## Numbers
@@ -32,7 +32,7 @@ commands: [`docs/PERF.md`](docs/PERF.md); machine disclosure:
 | Replay throughput | 2.4 M/s → 53 M/s → 35 M/s (v1 → v2 → v3)¹ |
 | Real-day replay (268.7M-msg NASDAQ session) | ~0.8 M/s cold / ~13 M/s warm² |
 | Hot-path heap allocations (shipping v3) | **0** (proven over 200k ops) |
-| Line coverage (`src/book` + `src/engine`) | **98.1%** (gate ≥ 90%) |
+| Line coverage (`src/book` + `src/engine`) | **98.1%** (≥ 90% required) |
 
 ¹ **v2 (`std::unordered_map` id index) beats v3 (custom open-addressing) on the
 median** — add 12 vs 17 ns, cancel 14 vs ~31 ns, replay 53 vs 35 M/s. **We ship v3
@@ -43,7 +43,7 @@ avoid. The objective is a **bounded, allocation-free hot path** (0 allocs over 2
 ops), not median throughput — v3 delivers zero-alloc, v2 does not. The documented
 next optimization is a tombstone / periodic-rehash (or Robin-Hood) delete to also
 win the median without giving up zero-alloc. See [`docs/PERF.md`](docs/PERF.md) and
-[`docs/INTERVIEW_NOTES.md`](docs/INTERVIEW_NOTES.md).
+[`docs/DESIGN_NOTES.md`](docs/DESIGN_NOTES.md).
 
 ² Real-day replay is **indicative, not a headline benchmark**: the full-day figure
 was measured on the busy laptop and dominated by 7.7 GiB of cold page-fault / mmap
@@ -78,7 +78,7 @@ market, not just a self-consistent hash.
 
 Processing this day is what forced the **hybrid ladder + spillover** design and the
 **grow-small-per-symbol** memory bounding (see Architecture and
-[`docs/INTERVIEW_NOTES.md`](docs/INTERVIEW_NOTES.md)): a pure dense ladder OOMed at
+[`docs/DESIGN_NOTES.md`](docs/DESIGN_NOTES.md)): a pure dense ladder OOMed at
 74 GB because one symbol's price span was ~2 billion ticks.
 
 ## Verification
@@ -101,7 +101,7 @@ that the performance numbers are trustworthy.
 - **Sanitizers** — ASan / UBSan / TSan clean (TSan covers the lock-free SPSC ring).
 - **Determinism** — replaying the same stream always yields the same final book hash.
 - **Coverage** — **98.1%** line coverage on `src/book` + `src/engine` (llvm-cov),
-  against a ≥ 90% gate.
+  against a ≥ 90% requirement.
 - **CI** — GitHub Actions, gcc-13 + clang × release + asan, all green.
 
 ## Architecture
@@ -187,10 +187,8 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — the "why": scope, type vocabulary, parser and
   book design, differential-testing philosophy, hot-path discipline.
 - [`docs/PERF.md`](docs/PERF.md) — measurement methodology + results tables.
-- [`docs/INTERVIEW_NOTES.md`](docs/INTERVIEW_NOTES.md) — whiteboard-ready Q&A on every
-  design decision.
 - [`docs/ENV.md`](docs/ENV.md) — machine + toolchain disclosure.
-- [`docs/DESIGN.md`](docs/DESIGN.md) — design rationale and trade-offs.
+- [`docs/DESIGN_NOTES.md`](docs/DESIGN_NOTES.md) — engineering decisions & rationale.
 
 ## License
 

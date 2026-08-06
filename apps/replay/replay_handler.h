@@ -1,6 +1,6 @@
 // ===========================================================================
 // replay_handler.h — the per-symbol book-building parser handler for
-// nanobook-replay (cold-path CLI tool).
+// nanobook-replay (apps/replay, cold-path CLI tool).
 //
 // The parser (src/itch/parser.h) is templated on a handler and calls
 // `on_event(const E&)` for each decoded ITCH event. This handler maintains one
@@ -10,8 +10,8 @@
 // spread, busiest symbols).
 //
 // It is written against the frozen `nanobook::Book` CONCEPT via the `BookImpl`
-// alias below — swapping RefBook for the fast OrderBook after G2 is a one-line
-// change (see BookImpl). The final book_hash the CLI reports is the XOR of the
+// alias below — swapping in a different book is a one-line change (see
+// BookImpl). The final book_hash the CLI reports is the XOR of the
 // per-reported-symbol book_hash() values, matching the differential harness.
 //
 // Hot loop discipline: no per-message heap allocation on the steady state — the
@@ -24,9 +24,9 @@
 #include "common/types.h"
 #include "itch/itch_events.h"
 
-// Post-G2: the replay tool runs on the fast flat-ladder OrderBook (proven
-// lockstep-equal to RefBook over 1M+ ops). The frozen Book concept is the only
-// surface used here, so this is the sole book-type dependency.
+// The replay tool runs on the fast flat-ladder OrderBook (proven lockstep-equal
+// to RefBook over 1M+ ops). The frozen Book concept is the only surface used
+// here, so this is the sole book-type dependency.
 #include "book/order_book.h"
 
 #include <array>
@@ -38,10 +38,10 @@
 
 namespace nanobook::replay {
 
-// === Book type (post-G2: the fast book) =====================================
+// === Book type: the fast book ================================================
 // The whole tool is written against the frozen Book concept, so this is the one
-// line that binds it to a concrete book. It ran on RefBook through G1; since the
-// fast OrderBook is now lockstep-verified, replay uses it.
+// line that binds it to a concrete book. Since the fast OrderBook is
+// lockstep-verified against RefBook, replay uses it.
 using BookImpl = OrderBook;
 // ============================================================================
 

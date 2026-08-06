@@ -12,8 +12,8 @@
 //   4. Mixed multi-message stream parses to the expected sequence.
 //
 // The tests build their own wire bytes with a tiny big-endian encoder so they
-// are independent of the generator (the golden-file count test is added
-// at the integration gate; guarded by an existence check below).
+// are independent of the generator (the golden-file count test is guarded by an
+// existence check below).
 // ===========================================================================
 #include "itch/itch_events.h"
 #include "itch/messages.h"

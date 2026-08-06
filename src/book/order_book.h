@@ -1,16 +1,16 @@
 // ===========================================================================
-// order_book.h — the fast limit order book (hot-path critical).
+// order_book.h — the fast limit order book.
 //
-// Satisfies the frozen `nanobook::Book` concept (book_api.h) and MUST agree with
+// Satisfies the `nanobook::Book` concept (book_api.h) and MUST agree with
 // the std::map RefBook (tests/ref_book.h) on book_hash() over millions of
-// messages — the lockstep differential test (G2) is the correctness proof.
+// messages — the lockstep differential test is the correctness proof.
 //
-// DATA STRUCTURES (each defended in docs/DESIGN.md / INTERVIEW_NOTES.md):
+// DATA STRUCTURES (each defended in docs/DESIGN_NOTES.md):
 //   * HYBRID price ladder — a bounded contiguous array of levels per side
 //     (bids_/asks_) indexed by tick offset (price - base_) for the liquid band
 //     near the touch, PLUS a std::map<Price,Level> SPILLOVER per side for the
 //     rare levels that fall outside the band. Best-bid/ask on the dense band is
-//     array indexing + a tracked active-bound cursor (O(1) amortized) vs a
+//     array indexing + a two-level occupancy bitmap (genuinely O(1)) vs a
 //     std::map tree walk; the spill is consulted only for far-from-touch prices.
 //     WHY hybrid: real NASDAQ equity feeds carry prices spanning the full range
 //     (penny stocks to $300k+, plus stub/sentinel quotes up to ~$200k), and a

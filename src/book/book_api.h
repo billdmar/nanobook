@@ -1,11 +1,12 @@
 // ===========================================================================
-// book_api.h — the shared order-book interface contract.
+// book_api.h — the shared order-book interface contract. This is the vocabulary
+// the parser, both books, and the engine all depend on; change it deliberately.
 //
 // The interface every order book must satisfy, expressed as a C++20 concept so
 // it is enforced at compile time with ZERO runtime cost (no virtual dispatch).
 // Both books implement it:
 //   - tests/ref_book.h  RefBook   — std::map, obviously correct (reference impl)
-//   - src/book/*        OrderBook — flat ladder + intrusive FIFO + pool
+//   - src/book/*        OrderBook — flat ladder + intrusive FIFO + pool (fast impl)
 //
 // The parser (src/itch/parser.h) is templated on a HANDLER. A book is
 // driven by translating ITCH events into the mutation calls below; the handler

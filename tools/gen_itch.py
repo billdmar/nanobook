@@ -39,8 +39,8 @@
 #   'U' Order Replace              : ... orig_order_ref(8) new_order_ref(8) shares(4) price(4)                      => 35
 #
 # ---------------------------------------------------------------------------
-# BOOK_HASH ALGORITHM (the matching C++ book_hash() MUST agree
-# byte-for-byte). Defined over the multiset of non-empty price levels:
+# BOOK_HASH ALGORITHM (the matching C++ book_hash() MUST agree byte-for-byte).
+# Defined over the multiset of non-empty price levels:
 #
 #   For each non-empty level (side, price, level_total_qty):
 #     buf = side  (1 byte: 'B' or 'S')

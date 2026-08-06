@@ -8,13 +8,13 @@
 // stay clean: the engine does not consume ITCH.
 //
 // Design (why two structures):
-//   The frozen `Book` concept (book_api.h) exposes only aggregate queries
+//   The `Book` concept (book_api.h) exposes only aggregate queries
 //   (best_bid/ask, level_qty, book_hash) — it deliberately does NOT let you
 //   enumerate the individual resting orders at a level. But price-TIME matching
 //   must know exactly which resting order is next in FIFO and its order id (to
 //   fill the Trade.resting_order_id field). So the engine keeps its OWN light
 //   price->FIFO ladder as the matching source of truth, and MIRRORS every
-//   resting/fill into a templated `BookT book_` purely through the frozen
+//   resting/fill into a templated `BookT book_` purely through the public
 //   mutation API (add/execute). Downstream code queries `book()`; the mirror
 //   and the internal ladder are mutated in lockstep so they never drift.
 //
@@ -86,7 +86,7 @@ class MatchingEngine {
   std::map<Price, std::deque<Resting>> bids_;  ///< price -> FIFO resting bids.
   std::map<Price, std::deque<Resting>> asks_;  ///< price -> FIFO resting asks.
   std::map<OrderId, Locator> index_;           ///< resting id -> {side, price}.
-  BookT book_;                                 ///< observable mirror (frozen API).
+  BookT book_;                                 ///< observable mirror (public API).
 
   std::map<Price, std::deque<Resting>>& side_ladder(Side side) {
     return (side == Side::Buy) ? bids_ : asks_;
@@ -119,7 +119,7 @@ class MatchingEngine {
         const Quantity fill = remaining < front.qty ? remaining : front.qty;
 
         on_trade(Trade{resting_price, fill, aggressor_id, front.id, side, ts});
-        book_.execute(front.id, fill);  // mirror the fill through the frozen API.
+        book_.execute(front.id, fill);  // mirror the fill through the public API.
 
         remaining -= fill;
         front.qty -= fill;

@@ -1,7 +1,8 @@
 // ===========================================================================
-// clock.h — nanosecond timing utility; a small shared building block.
+// clock.h — nanosecond timing for benchmarks; a small shared utility the rest
+// of the project builds on.
 //
-// Nanosecond timing for benchmarks. On Apple Silicon there is no usable rdtsc,
+// On Apple Silicon there is no usable rdtsc,
 // so we use clock_gettime_nsec_np(CLOCK_UPTIME_RAW) — a raw, monotonic,
 // non-suspending counter with very low read overhead. On other platforms we
 // fall back to CLOCK_MONOTONIC_RAW / steady_clock. The single API is
