@@ -20,6 +20,7 @@
 // ===========================================================================
 #include "pipeline.h"
 #include "replay_handler.h"
+#include "sharded_pipeline.h"
 
 #include "common/clock.h"
 #include "common/types.h"
@@ -50,6 +51,7 @@ struct Options {
   std::string path;
   std::vector<Symbol> symbols;
   std::size_t top_n = 0;
+  std::size_t shards = 0;  // 0 = not requested; >=2 = sharded multi-thread build
   bool stats = false;
   bool analytics = false;
   bool threaded = false;
@@ -58,9 +60,12 @@ struct Options {
 
 void print_usage(std::string_view argv0) {
   std::cerr << "usage: " << argv0
-            << " <path> [--symbol SYM]... [--top N] [--stats] [--analytics] [--threaded]\n"
-            << "    --threaded   parse and build the book on separate threads,\n"
-            << "                 handed off via a lock-free SPSC ring (same result).\n";
+            << " <path> [--symbol SYM]... [--top N] [--stats] [--analytics]"
+            << " [--threaded] [--shards N]\n"
+            << "    --threaded   parse and build the book on two threads,\n"
+            << "                 handed off via a lock-free SPSC ring (same result).\n"
+            << "    --shards N   symbol-shard the book across N worker threads\n"
+            << "                 (routed by stock_locate; same combined book_hash).\n";
 }
 
 Options parse_args(int argc, char** argv) {
@@ -79,6 +84,9 @@ Options parse_args(int argc, char** argv) {
       o.analytics = true;
     } else if (arg == "--threaded") {
       o.threaded = true;
+    } else if (arg == "--shards") {
+      if (i + 1 >= argc) return o;
+      o.shards = static_cast<std::size_t>(std::strtoull(argv[++i], nullptr, 10));
     } else if (!arg.empty() && arg.front() == '-') {
       std::cerr << "unknown option: " << arg << "\n";
       return o;
@@ -224,6 +232,21 @@ int main(int argc, char** argv) {
   if (!file.is_open()) {
     std::cerr << "error: cannot open/map file: " << opt.path << "\n";
     return 1;
+  }
+
+  if (opt.shards >= 2) {
+    // Symbol-sharded build: the parser routes each event by stock_locate to one
+    // of N worker threads, each owning a disjoint set of symbols' books over its
+    // own lock-free SPSC ring. Combined book_hash matches the serial path.
+    const std::uint64_t t0 = nanobook::now_ns();
+    const std::uint64_t hash = nanobook::replay::run_sharded(file.span(), opt.shards);
+    const std::uint64_t t1 = nanobook::now_ns();
+    const double secs = static_cast<double>(t1 - t0) / 1e9;
+    std::cout << "=== nanobook-replay: sharded build ===\n"
+              << "requested shards : " << opt.shards << " (rounded down to a power of two)\n"
+              << "wall time        : " << secs << " s\n"
+              << "combined book_hash: " << hash << "\n";
+    return 0;
   }
 
   if (opt.threaded) {

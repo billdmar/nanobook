@@ -10,6 +10,7 @@
 // ===========================================================================
 #include "apps/replay/pipeline.h"
 #include "apps/replay/replay_handler.h"
+#include "apps/replay/sharded_pipeline.h"
 
 #include "itch/mmap_reader.h"
 #include "itch/parser.h"
@@ -57,6 +58,22 @@ TEST(Pipeline, ThreadedMatchesSerialOnGoldenFeed) {
         << "per-type count diverged for message '" << t << "'";
   }
   EXPECT_GT(threaded.in_scope_total(), 0u);
+}
+
+// Symbol-sharded multi-threaded build must also match the serial book exactly:
+// each symbol lives on one shard, processed in order, and the combined hash is
+// the XOR of per-shard hashes. Try several shard counts (incl. non-powers-of-two,
+// which round down) to exercise the routing mask. TSan covers the N-worker case.
+TEST(Pipeline, ShardedMatchesSerialOnGoldenFeed) {
+  const std::string bytes = slurp(kGoldenItchPath);
+  ASSERT_FALSE(bytes.empty());
+  const itch::byte_span span{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()};
+  const std::uint64_t expected = run_serial(span).combined_book_hash();
+  ASSERT_GT(expected, 0u);
+  for (std::size_t shards : {1u, 2u, 3u, 4u, 8u}) {
+    EXPECT_EQ(run_sharded(span, shards), expected)
+        << "sharded pipeline with " << shards << " requested shards diverged from serial";
+  }
 }
 
 // Run several times: a race in the ring hand-off would surface as a

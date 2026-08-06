@@ -162,6 +162,7 @@ Replay a real (or synthetic) ITCH feed:
 scripts/get_real_data.sh                       # fetch one full NASDAQ day into data/
 ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats --analytics
 ./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --stats --threaded  # 2-thread pipeline
+./build/release/nanobook-replay data/12302019.NASDAQ_ITCH50 --shards 8          # symbol-sharded
 
 # Drive synthetic order flow through the price-time matching engine (seeded):
 ./build/release/nanobook-match --orders 100000 --seed 1
@@ -185,11 +186,15 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
 - **Two books, one shared contract.** A `std::map` oracle and the fast hybrid book
   both satisfy a compile-time `Book` concept, so they run in lockstep with no shared
   memory layout — the fast book can't be "accidentally right".
-- **Optional lock-free threaded pipeline.** `--threaded` runs the parser and the
-  book on separate threads, handed off over a wait-free single-producer/
+- **Lock-free threaded + symbol-sharded pipelines.** `--threaded` runs the parser
+  and the book on separate threads over a wait-free single-producer/
   single-consumer ring (`src/common/spsc_ring.h`, cache-line-isolated head/tail,
-  acquire/release ordering). It is asserted to produce a book state identical to
-  the serial path and is exercised under ThreadSanitizer (`tests/test_pipeline.cpp`).
+  acquire/release ordering). `--shards N` goes further — the way a real feed
+  handler scales — routing each event by `stock_locate` to one of N worker
+  threads, each owning a disjoint set of symbols' books over its own ring, so
+  shards never share book state. Both are asserted to produce a book state
+  identical to the serial path and are exercised under ThreadSanitizer
+  (`tests/test_pipeline.cpp`).
 - **Honest performance engineering.** Every number is measured on a disclosed (busy,
   ±20%) machine and reproducible by one documented command; latency is reported
   with tails (p99.9), and the deliberate v2-median-vs-v3-zero-alloc trade is
