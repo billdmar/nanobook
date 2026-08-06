@@ -385,11 +385,15 @@ def generate(symbols_n, messages_n, seed, out_path, counts_path):
 
     counts = {
         "seed": seed,
-        "symbols_requested": symbols_n,
         "messages_requested": messages_n,
         "total_messages": w.total,
         "by_type": dict(sorted(w.by_type.items())),
-        "distinct_symbols": symbols_n,
+        # Number of symbols that actually received >=1 Add — this is what a book
+        # (and the C++ golden test's symbol_count()) observes. NOT symbols_n (the
+        # requested count): if any requested symbol never gets an add they differ,
+        # and asserting against the requested count would spuriously fail.
+        "distinct_symbols": len(distinct_symbols),
+        "symbols_requested": symbols_n,
         "distinct_symbols_with_resting_orders": len(book),
         "distinct_order_ids_added": len(sim.added_ids),
         "live_orders_at_end": len(sim.live),

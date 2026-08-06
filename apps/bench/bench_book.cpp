@@ -63,8 +63,8 @@ using nanobook::RefBook;
 using nanobook::Side;
 
 using BookV1 = RefBook;                             // std::map reference oracle
-using BookV2 = BasicOrderBook<OrderIndexStd>;       // ladder + std::unordered_map index (SHIPPING)
-using BookV3 = BasicOrderBook<OrderIndex>;          // ladder + custom open-addressing index
+using BookV2 = BasicOrderBook<OrderIndexStd>;       // ladder + std::unordered_map index (comparison only)
+using BookV3 = BasicOrderBook<OrderIndex>;          // ladder + open-addressing index (SHIPPING = OrderBook)
 static_assert(nanobook::Book<BookV1> && nanobook::Book<BookV2> && nanobook::Book<BookV3>);
 
 // Batch size for timer-overhead amortization (see file header). Large enough

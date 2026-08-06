@@ -441,6 +441,7 @@ TEST(Property, InvariantsHoldOverManySeeds) {
 // the fast OrderBook, and after every op compare best_bid/best_ask and the
 // touched level's quantity; at the end compare the full book_hash. >= 1M ops x
 // 20 seeds. Any divergence means the fast book is wrong (never the reference).
+template <class FastBook>
 class LockstepDriver {
  public:
   explicit LockstepDriver(std::uint64_t seed) : rng_(seed) {}
@@ -562,7 +563,7 @@ class LockstepDriver {
   }
 
   RefBook ref_;
-  OrderBook fast_;
+  FastBook fast_;
   std::unordered_map<OrderId, Live> live_;
   std::mt19937_64 rng_;
   std::uniform_int_distribution<std::uint64_t> dist_{0, (std::uint64_t{1} << 40)};
@@ -572,17 +573,31 @@ class LockstepDriver {
   bool last_touched_valid_ = false;
 };
 
-TEST(Lockstep, FastBookMatchesReferenceOverManySeeds) {
+// Run the 1M-op lockstep for a given fast-book type against the reference.
+template <class FastBook>
+void run_lockstep_suite() {
   constexpr int kSeeds = 20;
   constexpr std::size_t kOpsPerSeed = 50'000;  // 20 x 50k = 1M lockstep ops
   std::uint64_t total = 0;
   for (int s = 0; s < kSeeds; ++s) {
     const std::uint64_t seed = 0xD1B54A32D192ED03ULL * (static_cast<std::uint64_t>(s) + 1);
-    LockstepDriver d(seed);
+    LockstepDriver<FastBook> d(seed);
     d.run(kOpsPerSeed);
     total += kOpsPerSeed;
   }
   EXPECT_GE(total, 1'000'000u) << "lockstep coverage must be >= 1M messages";
+}
+
+// v3 (shipping): hybrid ladder + custom open-addressing id index.
+TEST(Lockstep, FastBookMatchesReferenceOverManySeeds) {
+  run_lockstep_suite<OrderBook>();
+}
+
+// v2: same book with a std::unordered_map id index. Verifies the comparison
+// variant against the oracle too (so order_index_std.h is differential-tested,
+// not just benchmarked) and confirms both index backends agree with RefBook.
+TEST(Lockstep, UnorderedMapIndexBookMatchesReference) {
+  run_lockstep_suite<BasicOrderBook<OrderIndexStd>>();
 }
 
 }  // namespace

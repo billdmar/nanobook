@@ -169,9 +169,11 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
   `std::unordered_map` (v2): v2 is faster at the median but allocates per id insert
   on the hot path, and the test fails the moment the production book aliases it.
 - **Hybrid dense-ladder + sparse-spillover book — like real matching engines.** The
-  liquid near-touch levels (~96% of adds) live in a bounded O(1) dense price ladder;
-  the rare far-from-touch levels spill into a per-side `std::map`. A pure dense ladder
-  can't span a real equity price range (one symbol's span was ~2 billion ticks) — the
+  liquid near-touch levels (~96% of adds) live in a bounded O(1) dense price ladder,
+  with top-of-book served by a two-level occupancy bitmap (highest/lowest-set-bit, a
+  few clz/ctz ops — genuinely O(1), not amortized-with-a-cliff); the rare
+  far-from-touch levels spill into a per-side `std::map`. A pure dense ladder can't
+  span a real equity price range (one symbol's span was ~2 billion ticks) — the
   hybrid keeps the common case cache-resident and the long tail correct.
 - **Two books, one frozen contract.** A `std::map` oracle and the fast hybrid book
   both satisfy a compile-time `Book` concept, so they run in lockstep with no shared

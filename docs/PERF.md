@@ -95,7 +95,8 @@ Reading the table honestly — this is the interesting part:
 
 `ToB p50 < 1 ns` (v2/v3): the batch-averaged per-op cost fell below the ~10 ns
 timer read resolution even after 256× amortization — top-of-book is O(1)
-(array index + cursor), reported as "<1 ns", not "0". v3's `cancel` tail is its
+(array index + occupancy-bitmap highest/lowest-set-bit), reported as "<1 ns", not
+"0". v3's `cancel` tail is its
 weak spot (backward-shift delete); `add`/ToB are its strengths.
 
 _Command:_

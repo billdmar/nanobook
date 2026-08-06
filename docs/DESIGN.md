@@ -184,11 +184,17 @@ two implementations must agree — differential testing depends on it (§5).
     side.** Each side is a contiguous `std::vector<Level>` indexed by tick offset
     (`price - base_`) covering the liquid band near the touch, *plus* a
     `std::map<Price, Level>` that holds the rare levels falling outside that band.
-    Top-of-book on the dense band is an array index plus a tracked active-bound
-    cursor (`max_bid_off_`/`min_ask_off_`, walked inward past emptied levels —
-    amortized O(1)) instead of a `std::map`'s O(log P) tree walk with a cache miss
-    per node; the spill is consulted only when the dense side is empty (`best_bid`/
-    `best_ask`) or for a far price (`level_qty`, `book_hash`). *Why hybrid, not a
+    Top-of-book on the dense band is a **two-level occupancy bitmap**
+    (`src/book/level_bitmap.h`): a bit per level marks non-empty, a summary bit
+    per 64-bit word, so best-bid is `highest-set-bit` and best-ask is
+    `lowest-set-bit` — a bounded handful of clz/ctz ops, **genuinely O(1)**
+    regardless of sparsity, instead of a `std::map`'s O(log P) tree walk with a
+    cache miss per node. (An earlier mutable walk-cursor was replaced after a
+    review found it re-scanned an empty gap on every query when a side emptied or
+    a far transient level was added-then-cancelled — an O(band) hot-path cliff;
+    the bitmap removes that class entirely.) The spill is consulted only when the
+    dense side is empty (`best_bid`/`best_ask`) or for a far price (`level_qty`,
+    `book_hash`). *Why hybrid, not a
     pure dense ladder:* a dense array cannot span real equity price ranges — on the
     real day one symbol showed an intra-symbol span of ~2.0 billion ticks
     ($199,999.99, a stub/sentinel quote), and a dense array over that range is ~2 GB

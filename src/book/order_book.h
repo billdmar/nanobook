@@ -34,6 +34,7 @@
 #define NANOBOOK_BOOK_ORDER_BOOK_H
 
 #include "book/book_api.h"
+#include "book/level_bitmap.h"
 #include "book/order_index.h"
 #include "book/order_index_std.h"
 #include "book/order_pool.h"
@@ -67,6 +68,8 @@ class BasicOrderBook {
       : pool_(pool_capacity), index_(pool_capacity), ladder_ticks_(round_up_pow2(initial_ticks)) {
     bids_.assign(ladder_ticks_, Level{});
     asks_.assign(ladder_ticks_, Level{});
+    bid_bits_.resize(ladder_ticks_);
+    ask_bits_.resize(ladder_ticks_);
   }
 
   // --- Book concept: mutations ---
@@ -84,7 +87,7 @@ class BasicOrderBook {
     node.next = kNullIndex;
     link_back(level_ref_for_insert(side, price), n);
     index_.put(id, n);
-    if (in_band(price)) bump_active(side, offset_of(price));
+    if (in_band(price)) set_level_occupancy(side, offset_of(price));
   }
 
   void cancel(OrderId id, Quantity qty) { reduce(id, qty); }
@@ -249,9 +252,14 @@ class BasicOrderBook {
     const bool emptied = (lvl.head == kNullIndex);
     index_.erase(id);
     pool_.deallocate(n);
-    // Drop an emptied spillover level so the map holds only live levels (keeps
-    // best_bid/ask's rbegin/begin and book_hash correct without empties).
-    if (!banded && emptied) side_spill(side).erase(price);
+    if (banded) {
+      // Keep the occupancy bitmap in sync (clears the bit iff the level emptied).
+      set_level_occupancy(side, offset_of(price));
+    } else if (emptied) {
+      // Drop an emptied spillover level so the map holds only live levels (keeps
+      // best_bid/ask's rbegin/begin and book_hash correct without empties).
+      side_spill(side).erase(price);
+    }
   }
 
   [[nodiscard]] Level& level_of(const OrderNode& node) noexcept {
@@ -259,35 +267,34 @@ class BasicOrderBook {
     return side_spill(node.side).find(node.price)->second;  // present by construction
   }
 
-  // --- Active-bound cursors: O(1) amortized top-of-book (dense band only) --
-  // Track the highest bid offset and lowest ask offset pushed, then on query
-  // walk inward past levels that have since emptied. Each level is skipped at
-  // most once as it empties, so total skip work is amortized O(1)/op.
+  // --- Top-of-book via a two-level occupancy bitmap: genuinely O(1) -------
+  // A bit per ladder offset marks "this level is non-empty"; a hierarchical
+  // summary (level_bitmap.h) makes highest-set (best bid) and lowest-set (best
+  // ask) a bounded handful of clz/ctz ops — independent of how sparse the band
+  // is. This replaces the earlier mutable walk-cursor, which re-scanned an empty
+  // gap on every query when a side emptied or a far transient level was added
+  // above a stable near level and cancelled (an O(band) hot-path cliff found in
+  // review). Bits are maintained by set_level_occupancy() on every mutation.
 
-  void bump_active(Side side, std::size_t off) noexcept {
-    if (side == Side::Buy) {
-      if (max_bid_off_ == kNoOffset || off > max_bid_off_) max_bid_off_ = off;
+  // Sync the occupancy bit for a dense-band level to whether it now holds qty.
+  void set_level_occupancy(Side side, std::size_t off) noexcept {
+    const bool nonempty = side_ladder(side)[off].total_qty != 0;
+    LevelBitmap& bm = (side == Side::Buy) ? bid_bits_ : ask_bits_;
+    if (nonempty) {
+      bm.set(off);
     } else {
-      if (min_ask_off_ == kNoOffset || off < min_ask_off_) min_ask_off_ = off;
+      bm.clear(off);
     }
   }
 
   [[nodiscard]] std::size_t top_bid_offset() const noexcept {
-    std::size_t off = max_bid_off_;
-    while (off != kNoOffset && bids_[off].total_qty == 0) {
-      if (off == 0) return kNoOffset;
-      --off;
-    }
-    max_bid_off_ = off;  // cache the walk (mutable cursor)
-    return (off != kNoOffset && bids_[off].total_qty) ? off : kNoOffset;
+    const std::size_t b = bid_bits_.highest();
+    return b == LevelBitmap::kNoBit ? kNoOffset : b;
   }
 
   [[nodiscard]] std::size_t top_ask_offset() const noexcept {
-    std::size_t off = min_ask_off_;
-    while (off != kNoOffset && off < ladder_ticks_ && asks_[off].total_qty == 0) ++off;
-    if (off == kNoOffset || off >= ladder_ticks_) return kNoOffset;
-    min_ask_off_ = off;
-    return asks_[off].total_qty ? off : kNoOffset;
+    const std::size_t b = ask_bits_.lowest();
+    return b == LevelBitmap::kNoBit ? kNoOffset : b;
   }
 
   // --- Cold-path band management ------------------------------------------
@@ -300,6 +307,18 @@ class BasicOrderBook {
   // band grows to the cap centered as best it can and `price` may still land out
   // of band (the caller then spills it). Migrates now-in-band spill levels back.
   void grow_band_toward(Price price) {
+    // Cheap reject BEFORE the O(band) scan (review finding): the band's current
+    // extent is [base_, base_+ladder_ticks_). If `price` is so far from that
+    // extent that even the max width can't cover from an existing populated level
+    // to `price`, growing is hopeless — return and let the caller spill, without
+    // scanning. The tightest existing anchor is base_ (below) / band-top (above).
+    const Price band_top = base_ + static_cast<Price>(ladder_ticks_) - 1;
+    if (price < base_) {
+      if (static_cast<std::size_t>(band_top - price) + 1 > kMaxLadderTicks) return;
+    } else if (price > band_top) {
+      if (static_cast<std::size_t>(price - base_) + 1 > kMaxLadderTicks) return;
+    }
+
     // Current populated extent, extended to include `price`.
     Price lo = price;
     Price hi = price;
@@ -324,8 +343,6 @@ class BasicOrderBook {
 
     std::vector<Level> nb(new_ticks, Level{});
     std::vector<Level> na(new_ticks, Level{});
-    const bool had_bid = max_bid_off_ != kNoOffset;
-    const bool had_ask = min_ask_off_ != kNoOffset;
     for (std::size_t off = 0; off < ladder_ticks_; ++off) {  // move populated levels
       const Price p = price_at(off);
       const std::size_t no = static_cast<std::size_t>(p - new_base);
@@ -336,8 +353,14 @@ class BasicOrderBook {
     asks_.swap(na);
     base_ = new_base;
     ladder_ticks_ = new_ticks;
-    max_bid_off_ = had_bid ? ladder_ticks_ - 1 : kNoOffset;
-    min_ask_off_ = had_ask ? 0 : kNoOffset;
+
+    // Rebuild the occupancy bitmaps for the new band from the moved levels.
+    bid_bits_.resize(ladder_ticks_);
+    ask_bits_.resize(ladder_ticks_);
+    for (std::size_t off = 0; off < ladder_ticks_; ++off) {
+      if (bids_[off].total_qty) bid_bits_.set(off);
+      if (asks_[off].total_qty) ask_bits_.set(off);
+    }
 
     // A widened band may now cover previously-spilled prices; migrate them back
     // so no (side,price) exists in BOTH the band and the spill (double-count).
@@ -349,7 +372,7 @@ class BasicOrderBook {
     for (auto it = spill.begin(); it != spill.end();) {
       if (in_band(it->first)) {
         ladder[offset_of(it->first)] = it->second;
-        bump_active(side, offset_of(it->first));
+        set_level_occupancy(side, offset_of(it->first));
         it = spill.erase(it);
       } else {
         ++it;
@@ -384,13 +407,13 @@ class BasicOrderBook {
   IndexT index_;
   std::vector<Level> bids_;
   std::vector<Level> asks_;
+  LevelBitmap bid_bits_;              // occupancy of dense bid levels (O(1) best bid)
+  LevelBitmap ask_bits_;              // occupancy of dense ask levels (O(1) best ask)
   std::map<Price, Level> bid_spill_;  // far-from-touch bid levels (price -> level)
   std::map<Price, Level> ask_spill_;  // far-from-touch ask levels
   std::size_t ladder_ticks_ = 0;
   Price base_ = 0;
   bool seeded_ = false;
-  mutable std::size_t max_bid_off_ = kNoOffset;  // cursor: highest active bid
-  mutable std::size_t min_ask_off_ = kNoOffset;  // cursor: lowest active ask
 };
 
 /// Production book (v3): hybrid ladder+spill + intrusive FIFO + object pool +
