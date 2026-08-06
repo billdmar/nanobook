@@ -119,10 +119,25 @@ if(TARGET test_zero_alloc)
   endif()
 endif()
 
+# Threads: the replay tool's optional --threaded pipeline and its test use
+# std::thread over the lock-free SPSC ring.
+find_package(Threads REQUIRED)
+
+# test_pipeline needs the repo root on its include path (it includes
+# apps/replay/pipeline.h) plus the golden-paths header and Threads.
+if(EXISTS "${CMAKE_SOURCE_DIR}/tests/test_pipeline.cpp")
+  add_executable(test_pipeline tests/test_pipeline.cpp)
+  target_link_libraries(test_pipeline PRIVATE nanobook_common GTest::gtest_main Threads::Threads)
+  target_include_directories(test_pipeline PRIVATE "${CMAKE_SOURCE_DIR}"
+                             "${CMAKE_BINARY_DIR}/generated")
+  gtest_discover_tests(test_pipeline)
+endif()
+
 # --- Apps (built once their entry point lands) ------------------------------
 if(EXISTS "${CMAKE_SOURCE_DIR}/apps/replay/main.cpp")
   add_executable(nanobook-replay apps/replay/main.cpp)
-  target_link_libraries(nanobook-replay PRIVATE nanobook_common)
+  target_link_libraries(nanobook-replay PRIVATE nanobook_common Threads::Threads)
+  target_include_directories(nanobook-replay PRIVATE "${CMAKE_SOURCE_DIR}")
 endif()
 
 foreach(bench bench_parser bench_book)

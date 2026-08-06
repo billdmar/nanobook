@@ -18,6 +18,7 @@
 // The parse loop is effectively hot (hundreds of millions of messages); all
 // std::cout / std::format work is confined to this file's post-parse section.
 // ===========================================================================
+#include "pipeline.h"
 #include "replay_handler.h"
 
 #include "common/clock.h"
@@ -51,12 +52,15 @@ struct Options {
   std::size_t top_n = 0;
   bool stats = false;
   bool analytics = false;
+  bool threaded = false;
   bool valid = false;
 };
 
 void print_usage(std::string_view argv0) {
   std::cerr << "usage: " << argv0
-            << " <path> [--symbol SYM]... [--top N] [--stats] [--analytics]\n";
+            << " <path> [--symbol SYM]... [--top N] [--stats] [--analytics] [--threaded]\n"
+            << "    --threaded   parse and build the book on separate threads,\n"
+            << "                 handed off via a lock-free SPSC ring (same result).\n";
 }
 
 Options parse_args(int argc, char** argv) {
@@ -73,6 +77,8 @@ Options parse_args(int argc, char** argv) {
       o.stats = true;
     } else if (arg == "--analytics") {
       o.analytics = true;
+    } else if (arg == "--threaded") {
+      o.threaded = true;
     } else if (!arg.empty() && arg.front() == '-') {
       std::cerr << "unknown option: " << arg << "\n";
       return o;
@@ -218,6 +224,20 @@ int main(int argc, char** argv) {
   if (!file.is_open()) {
     std::cerr << "error: cannot open/map file: " << opt.path << "\n";
     return 1;
+  }
+
+  if (opt.threaded) {
+    // Two-thread pipeline: producer parses, consumer builds the book, handed off
+    // over a lock-free SPSC ring. Same end-state as the serial path by design.
+    const std::uint64_t t0 = nanobook::now_ns();
+    ReplayHandler handler =
+        nanobook::replay::run_threaded(file.span(), opt.symbols, opt.analytics);
+    const std::uint64_t t1 = nanobook::now_ns();
+    const std::size_t frames = static_cast<std::size_t>(handler.in_scope_total());
+    if (opt.stats) print_stats(handler, t1 - t0, frames);
+    if (opt.top_n > 0) print_top(handler, opt.top_n);
+    if (opt.analytics) print_analytics(handler);
+    return 0;
   }
 
   ReplayHandler handler(opt.symbols, opt.analytics);
