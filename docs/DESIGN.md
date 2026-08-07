@@ -196,9 +196,11 @@ two implementations must agree — differential testing depends on it (§5).
     `book_hash`). *Why hybrid, not a
     pure dense ladder:* a dense array cannot span real equity price ranges — on the
     real day one symbol showed an intra-symbol span of ~2.0 billion ticks
-    ($199,999.99, a stub/sentinel quote), and a dense array over that range is ~2 GB
-    for **one** symbol, which OOMed a pure ladder at a 74 GB physical footprint (see
-    §8). Real order flow instead clusters within cents of each symbol's touch, so a
+    ($199,999.99, a stub/sentinel quote), and a dense array over that range is
+    ~32 GB **per side** (~64 GB for **one** symbol at 16 B/level × 2 sides), which
+    OOMed a pure ladder at a 74 GB physical footprint (a few such wide-span symbols
+    are enough; see §8). Real order flow instead clusters within cents of each
+    symbol's touch, so a
     band capped at `kMaxLadderTicks = 2^16` ticks (a ~$6.55 window at 1/10,000-dollar
     resolution) covers the hot region while a small map absorbs the ~4% of far
     levels — dense-near-touch + sparse-far, as real matching engines do. The band is
@@ -354,7 +356,7 @@ exactly one component:
 
 v1 → v2 is the big structural win (removing the allocator and the red-black-tree walk
 from every op). v2 vs v3 is the interesting one, and **the honest verdict is that v2
-wins the median** (add ~12 ns vs v3's ~17 ns; higher replay throughput) — once the
+wins the median** (add ~13 ns vs v3's ~17 ns; higher replay throughput) — once the
 open-addressing index had to grow (rehash) and delete robustly (backward-shift
 relocates a probe cluster per erase), it no longer beat `std::unordered_map` on median.
 **We ship v3 anyway, and the zero-alloc test is the arbiter of that decision:** v2's
@@ -379,7 +381,8 @@ design:
 - **Dense ladder over the full price range → 74 GB.** A dense array indexed by raw
   tick offset assumes prices cluster; a real feed carries stub/sentinel quotes spanning
   the entire range. One symbol showed an intra-symbol span of ~2.0 billion ticks
-  ($199,999.99) — a ~2 GB dense array for one symbol, × thousands of symbols.
+  ($199,999.99) — a ~64 GB dense array for that one symbol (2.0e9 levels × 16 B ×
+  2 sides), and only a few such wide-span symbols exhaust memory.
   **Fix → the hybrid ladder+spillover of §4:** cap the dense band at `kMaxLadderTicks`
   and route far-from-touch levels to a per-side `std::map`. The near-touch fast path
   stays O(1) dense; ~4% of real adds land in the spill. The synthetic PERF numbers are

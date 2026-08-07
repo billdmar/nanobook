@@ -25,17 +25,17 @@ commands: [`docs/PERF.md`](docs/PERF.md); machine disclosure:
 | Metric | Value |
 |--------|-------|
 | ITCH parser, parse-only throughput | **~600 M msgs/s** |
-| Book `add` latency (p50) | 33 ns → 12 ns → 17 ns (v1 → v2 → v3)¹ |
-| Book `add` latency (p99, v3) | ~19 ns |
-| Book `cancel` latency (p50) | 28 ns → 14 ns → ~31 ns (v1 → v2 → v3)¹ |
+| Book `add` latency (p50) | 31 ns → 13 ns → 17 ns (v1 → v2 → v3)¹ |
+| Book `add` latency (p99, v3) | ~23 ns |
+| Book `cancel` latency (p50) | 25 ns → 14 ns → ~35 ns (v1 → v2 → v3)¹ |
 | Top-of-book `best_bid`/`best_ask` | **O(1)**, p50 < 1 ns (all variants) |
 | Replay throughput | 2.4 M/s → 53 M/s → 35 M/s (v1 → v2 → v3)¹ |
 | Real-day replay (268.7M-msg NASDAQ session) | ~0.8 M/s cold / ~13 M/s warm² |
 | Hot-path heap allocations (shipping v3) | **0** (proven over 200k ops) |
-| Line coverage (`src/book` + `src/engine`) | **98.4%** (≥ 90% required) |
+| Line coverage (`src/book` + `src/engine`) | **98.9%** (≥ 90% required) |
 
 ¹ **v2 (`std::unordered_map` id index) beats v3 (custom open-addressing) on the
-median** — add 12 vs 17 ns, cancel 14 vs ~31 ns, replay 53 vs 35 M/s. **We ship v3
+median** — add 13 vs 17 ns, cancel 14 vs ~35 ns, replay 53 vs 35 M/s. **We ship v3
 anyway, on purpose:** v2 allocates a heap node on every id insert *on the hot path*
 (caught red-handed by the `ZeroAlloc.HotPathDoesNotAllocate` test), and a per-op
 `malloc` is exactly the unpredictable p99.9 tail / non-determinism an HFT book must
@@ -103,7 +103,7 @@ that the performance numbers are trustworthy.
   lock-free SPSC ring), which is asserted to reach a book state identical to the
   single-threaded path.
 - **Determinism** — replaying the same stream always yields the same final book hash.
-- **Coverage** — **98.4%** line coverage on `src/book` + `src/engine` (llvm-cov),
+- **Coverage** — **98.9%** line coverage on `src/book` + `src/engine` (llvm-cov),
   against a ≥ 90% requirement.
 - **CI** — GitHub Actions on every push: gcc-13 + clang × release + asan (live
   status in the badge above).

@@ -31,8 +31,8 @@ fast, cache-friendly way to hold near-touch liquidity, but it cannot span a real
 equity price range. Running the book over a full real trading day OOMed at a
 ~74 GB footprint: one symbol carried an intra-symbol price span of ~2.0 billion
 ticks ($199,999.99), almost certainly a stub/placeholder or special-price quote,
-and a dense array over that range is ~2 GB for a single symbol — times thousands
-of symbols.
+and a dense array over that range is ~64 GB for a single symbol (2.0e9 levels ×
+16 B per level × 2 sides) — a few such wide-span symbols are enough to OOM.
 
 The book is therefore a **hybrid**: the dense ladder is capped at a bounded tick
 width (`kMaxLadderTicks`, ~$6.55 at 1/10,000-dollar resolution) covering the
@@ -59,7 +59,7 @@ comparison possible (`bench_book`):
 - **v3 (shipping)** — same, with a custom flat open-addressing order-id index
   (splitmix64-mixed keys, linear probe, backward-shift deletion).
 
-Measured, v2 actually has a *lower median* add/cancel latency than v3 (add ~12 ns
+Measured, v2 actually has a *lower median* add/cancel latency than v3 (add ~13 ns
 vs ~17 ns): once the open-addressing table has to grow (rehash) and delete
 robustly (backward-shift relocates a probe cluster per erase), it no longer beats
 `std::unordered_map` on the median. **The shipping book is v3 anyway, on
@@ -124,7 +124,7 @@ are the CPU-cost numbers.
   `static_cast`s at narrowing sites. CI (gcc + clang) is the final gate.
 - **Coverage** on `src/book` + `src/engine` is measured by
   [`scripts/coverage.sh`](../scripts/coverage.sh) (llvm-cov) against a ≥ 90% bar;
-  it currently reports 98.4%.
+  it currently reports 98.9%.
 
 ## Data set
 

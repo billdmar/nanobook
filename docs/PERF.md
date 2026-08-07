@@ -72,7 +72,7 @@ repeated runs, so treat them as ±20%, not exact):
 
 Reading the table honestly — this is the interesting part:
 
-- **v1 → v2 is the big structural win** (~20× replay throughput, 33 → 12 ns add).
+- **v1 → v2 is the big structural win** (~20× replay throughput, 31 → 13 ns add).
   Replacing `std::map`'s per-node allocation + red-black-tree pointer chasing
   with a flat ladder + intrusive FIFO + object pool removes the allocator and the
   cache-missing tree walk from every op. The multiplier is largest on the
@@ -80,7 +80,7 @@ Reading the table honestly — this is the interesting part:
   pays `O(log P)` + a cache miss per hop; on *pure* add-only the gap is smaller
   (a `std::map` with few distinct price nodes stays cache-warm), which is exactly
   why the comparison uses a realistic replay mix rather than an insert microbench.
-- **v2 vs v3 is a deliberate trade, and v2 wins on the MEDIAN** (12 vs 17 ns add,
+- **v2 vs v3 is a deliberate trade, and v2 wins on the MEDIAN** (13 vs 17 ns add,
   53 vs 35 M/s replay). The custom open-addressing index did **not** beat
   `std::unordered_map` on median once it had to grow (rehash) and delete robustly
   (backward-shift relocates a probe cluster per erase — costly under the
