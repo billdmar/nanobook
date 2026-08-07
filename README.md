@@ -105,7 +105,8 @@ that the performance numbers are trustworthy.
 - **Determinism** — replaying the same stream always yields the same final book hash.
 - **Coverage** — **98.4%** line coverage on `src/book` + `src/engine` (llvm-cov),
   against a ≥ 90% requirement.
-- **CI** — GitHub Actions, gcc-13 + clang × release + asan, all green.
+- **CI** — GitHub Actions on every push: gcc-13 + clang × release + asan (live
+  status in the badge above).
 
 ## Architecture
 
@@ -189,15 +190,19 @@ scripts/get_real_data.sh                       # fetch one full NASDAQ day into 
 - **Two books, one shared contract.** A `std::map` oracle and the fast hybrid book
   both satisfy a compile-time `Book` concept, so they run in lockstep with no shared
   memory layout — the fast book can't be "accidentally right".
-- **Lock-free threaded + symbol-sharded pipelines.** `--threaded` runs the parser
+- **Lock-free concurrency, correct by construction.** `--threaded` runs the parser
   and the book on separate threads over a wait-free single-producer/
   single-consumer ring (`src/common/spsc_ring.h`, cache-line-isolated head/tail,
-  acquire/release ordering). `--shards N` goes further — the way a real feed
-  handler scales — routing each event by `stock_locate` to one of N worker
-  threads, each owning a disjoint set of symbols' books over its own ring, so
-  shards never share book state. Both are asserted to produce a book state
-  identical to the serial path and are exercised under ThreadSanitizer
-  (`tests/test_pipeline.cpp`).
+  acquire/release ordering); `--shards N` partitions symbols across N worker
+  threads by `stock_locate`, each owning a disjoint set of books over its own
+  ring, so workers never share book state — the lock-free architecture a real feed
+  handler uses. Both are asserted to reach a book state *identical* to the serial
+  path and are exercised under ThreadSanitizer (`tests/test_pipeline.cpp`).
+  Honest caveat: on file replay the single-threaded **parser is the bottleneck**,
+  so these do not beat serial wall-time here — the value shown is the correct,
+  race-free hand-off mechanism, not a throughput win on this input. (A live
+  multicast front end, where receive is the bottleneck, is where sharding pays —
+  see [`docs/PRODUCTION_NOTES.md`](docs/PRODUCTION_NOTES.md).)
 - **Honest performance engineering.** Every number is measured on a disclosed (busy,
   ±20%) machine and reproducible by one documented command; latency is reported
   with tails (p99.9), and the deliberate v2-median-vs-v3-zero-alloc trade is

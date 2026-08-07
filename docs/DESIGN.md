@@ -414,12 +414,23 @@ another, all producing a book state identical to the serial replay (asserted by
   order is preserved, so the result matches the serial path exactly.
 - **The symbol-sharded pipeline**
   ([`apps/replay/sharded_pipeline.h`](../apps/replay/sharded_pipeline.h), `--shards N`).
-  How a real feed handler scales: the producer routes each event by `stock_locate` to
-  one of N worker threads, each owning a **disjoint** set of symbols' books over its own
-  ring. Because a symbol lives on exactly one shard, workers never share book state —
-  no locks, no contention — and per-symbol order is preserved. The combined `book_hash`
-  is the XOR of per-shard hashes, which equals the serial hash (verified across
-  1/2/4/8 shards). The shard count rounds down to a power of two so routing is a mask.
+  The lock-free partitioning a real feed handler uses: the producer routes each event
+  by `stock_locate` to one of N worker threads, each owning a **disjoint** set of
+  symbols' books over its own ring. Because a symbol lives on exactly one shard,
+  workers never share book state — no locks, no contention — and per-symbol order is
+  preserved. The combined `book_hash` is the XOR of per-shard hashes, which equals the
+  serial hash (verified across 1/2/4/8 shards). The shard count rounds down to a power
+  of two so routing is a mask.
+
+  **On throughput, honestly:** on *file* replay this does not beat the serial path —
+  the single-threaded parser+router is the bottleneck and the per-symbol book work it
+  feeds out is comparatively cheap, so adding consumer threads (plus the ring hand-off
+  and spin cost) doesn't reduce wall-time. What it demonstrates is the *correct,
+  race-free, shared-nothing architecture*; the regime where it pays is a live multicast
+  front end, where packet receive — not book maintenance — dominates and each shard
+  runs an independent receive+book path (see
+  [`docs/PRODUCTION_NOTES.md`](PRODUCTION_NOTES.md)). Claiming a replay speedup here
+  would be easy to disprove; the design value is the mechanism, stated plainly.
 
 ## 10. Matching engine — a separate, live component
 

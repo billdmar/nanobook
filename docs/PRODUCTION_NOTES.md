@@ -67,14 +67,19 @@ where nanobook would grow.
 
 ## Roadmap (in rough priority order)
 
-1. **Symbol-sharded pipeline** — route events to per-shard SPSC rings + worker
-   threads so throughput scales with cores; the current threaded pipeline is the
-   single-consumer precursor.
+1. **Parallel receive + sharded books** — the symbol-sharded pipeline (`--shards N`)
+   already partitions book work across worker threads with a lock-free per-shard
+   ring. On *file* replay it does not win, because the single-threaded parser is the
+   bottleneck (see `docs/DESIGN.md` §9). The step that makes sharding pay is a live
+   front end where each shard runs its *own* receive+parse+book path from a
+   multicast group, so parsing parallelizes too — turning the existing shared-nothing
+   architecture into real throughput scaling.
 2. **Open-addressing index tuning** — a tombstone/periodic-rehash or Robin-Hood
    delete so the shipping (zero-alloc) index also wins the median, not just the
    tail-bound story (see `docs/PERF.md`).
-3. **Linux perf-counter run** on bare metal — publish cache-miss / IPC to back the
-   layout claims, and a proper flamegraph of the replay hot path.
+3. **Linux perf-counter run** on bare metal — `nanobook-perf` already wires the
+   counters; run it on Linux to publish cache-miss / IPC, plus a flamegraph of the
+   replay hot path.
 4. **UDP multicast front end + A/B arbitration + gap recovery** — turn the file
    replayer into a live feed handler.
 5. **Tick-to-trade harness** — wire the matching engine behind a synthetic strategy
