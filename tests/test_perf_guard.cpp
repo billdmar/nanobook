@@ -6,10 +6,12 @@
 // the performance RELATIONSHIPS that must hold for the design to be doing its
 // job, expressed as ratios so they hold on any machine and in CI:
 //
-//   1. The fast flat-ladder book (v3) is dramatically faster than the std::map
-//      reference (v1) at building a book — the whole point of the flat ladder,
-//      intrusive FIFO, and object pool. A regression that quietly reintroduces
-//      per-op allocation or a tree walk would collapse this ratio.
+//   1. The fast hybrid-ladder book (v3) stays in the same ballpark as the
+//      std::map reference (v1) at building a book. v3 wins decisively on mixed
+//      lookup/cancel/top-of-book flow and on tail behavior (see docs/PERF.md),
+//      not necessarily on pure add-only; this guard is a blow-up tripwire — if a
+//      regression reintroduces per-op allocation or a tree walk, v3 would become
+//      many times slower than the reference and the loose 10x bound would trip.
 //   2. Top-of-book (best_bid/best_ask) is ~O(1): its per-op cost does not grow
 //      with book depth. We measure it at two very different depths and require
 //      the deeper book to be no worse than a small constant factor — catching a
@@ -99,7 +101,7 @@ std::uint64_t time_tob_ns(std::size_t queries, Price depth) {
 // reference (it wins decisively on mixed lookup/cancel/ToB workloads and on
 // tail behavior, not necessarily on pure add-only — see docs/PERF.md). This
 // guard is a blow-up tripwire: if a regression makes a pre-sized v3 add many
-// times slower than the reference, the flat ladder / pool / index has broken.
+// times slower than the reference, the hybrid ladder / pool / index has broken.
 // The margin is deliberately loose (10x) so it never flakes on a busy machine.
 TEST(PerfGuard, FastBookBuildStaysInBallpark) {
   constexpr std::size_t kN = 200'000;

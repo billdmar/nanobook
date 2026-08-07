@@ -1,8 +1,9 @@
 // ===========================================================================
 // ref_book.h — RefBook: the reference / oracle order book (cold path).
 //
-// This is the DELIBERATELY SIMPLE, obviously-correct book. The fast flat-ladder
-// OrderBook (src/book) is diff-tested against it over millions of synthetic
+// This is the DELIBERATELY SIMPLE, obviously-correct book. The fast hybrid-ladder
+// OrderBook (src/book — bounded dense band + std::map spillover) is diff-tested
+// against it over millions of synthetic
 // ITCH messages: if the fast book and RefBook ever disagree on book_hash(), the
 // fast book is wrong. So RefBook trades speed for readability on purpose and is
 // EXEMPT from the hot-path "no std::map/list" rule (see docs/DESIGN.md §7) — it lives on

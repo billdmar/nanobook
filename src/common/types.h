@@ -60,8 +60,9 @@ enum class Side : char { Buy = 'B', Sell = 'S' };
 constexpr Side opposite(Side s) noexcept { return s == Side::Buy ? Side::Sell : Side::Buy; }
 
 /// A NASDAQ stock symbol: 8 bytes, left-justified and space-padded on the wire
-/// (§4.3.1). Stored verbatim (padding included) so equality/hash are trivial
-/// byte comparisons on the hot path; use `view()` for a trimmed logical name.
+/// (§4.3.1). Stored verbatim (padding included) so equality is a trivial byte
+/// comparison on the hot path; hashing (cold path) is FNV-1a over the 8 bytes.
+/// Use `trimmed()` for a space-stripped logical name (printing).
 struct Symbol {
   std::array<char, 8> bytes{};
 

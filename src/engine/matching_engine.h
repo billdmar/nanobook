@@ -79,7 +79,8 @@ class MatchingEngine {
     OrderId id = kInvalidOrderId;
     Quantity qty = 0;
   };
-  /// Where a live resting order sits, for O(log P) cancel lookup.
+  /// Where a live resting order sits {side, price}. Cancel finds the entry via an
+  /// O(log N) map lookup by id, then scans that price level's FIFO to reach it.
   struct Locator {
     Side side = Side::Buy;
     Price price = kInvalidPrice;

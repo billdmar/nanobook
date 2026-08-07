@@ -58,7 +58,9 @@ inline void dispatch(Handler& h, const Event& ev) noexcept {
 /// readable, so a length check here is the only guard decoders need).
 template <class Handler>
 inline void parse_message(Handler& h, const framed_message& m) noexcept {
-  // `enough(n)` == the body carries at least the bytes this message type needs.
+  // Each case checks `len >= kBodyLen_<Type>` before decoding: the body must
+  // carry at least the bytes that message type needs, else it is truncated and
+  // skipped (never decoded past the buffer).
   const std::size_t len = m.body_len;
   const std::uint8_t* b = m.body;
   switch (static_cast<EventType>(m.type)) {

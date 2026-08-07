@@ -4,7 +4,8 @@
 // cancel/execute/replace name an order by id, so the book needs a fast id->node
 // lookup. std::unordered_map would heap-allocate a node per entry and chase
 // pointers across cache lines; instead we use a flat, power-of-2, linear-probe
-// table living in one contiguous array (one allocation on the cold path).
+// table in a single contiguous array that doubles + rehashes on the cold path
+// when the load factor is exceeded (never on the steady-state hot loop).
 //
 // Why open addressing + linear probe: on a hit the probe walks contiguous slots
 // (cache-line friendly), and there is zero per-entry allocation. Why splitmix64

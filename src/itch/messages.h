@@ -39,7 +39,8 @@ namespace nanobook::itch {
 // Each assembles the value from individual bytes (most-significant first), so
 // the result is independent of host byte order. Kept tiny and `inline` so they
 // fold away completely under -O2/-O3. Callers must have already bounds-checked
-// that `p` has enough bytes (the decode_* wrappers and the parser do this).
+// that `p` has enough bytes (the parser does this; the decode_* functions assume
+// it — see the kBodyLen_* note below).
 // ---------------------------------------------------------------------------
 
 /// Read a 16-bit big-endian unsigned integer.

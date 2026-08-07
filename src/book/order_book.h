@@ -155,11 +155,11 @@ class BasicOrderBook {
   // Ladder width cap: 2^16 ticks = a ~$6.55 dense window at 1/10,000-dollar
   // resolution. This comfortably covers a symbol's near-touch liquidity (real
   // resting depth sits within cents of the touch); anything further out is rare
-  // and spills to the map. A small cap keeps each rebase cheap (a 64K-slot band
+  // and spills to the map. A small cap keeps each band grow cheap (a 64K-slot
   // realloc, not a multi-MB one) — critical because real prices drift over the
-  // day and would otherwise force repeated huge-band rebases. Worst-case dense
-  // memory per symbol is 2^16 * 24B * 2 sides ~= 3 MB, and only active symbols
-  // ever grow near it.
+  // day and would otherwise force repeated huge-band regrows. Worst-case dense
+  // memory per symbol is 2^16 * 16B (sizeof Level) * 2 sides ~= 2 MB, and only
+  // active symbols ever grow near it.
   static constexpr std::size_t kMaxLadderTicks = std::size_t{1} << 16;
 
   /// A price level: an intrusive FIFO of node indices plus the running total.
@@ -198,12 +198,14 @@ class BasicOrderBook {
 
   // Resolve (creating if needed) the Level a new order at (side, price) joins:
   // the dense ladder slot if the price is in the band, otherwise the spillover
-  // map entry. The band is seeded ONCE, centered on the first price seen, and
-  // then FIXED — we never rebase. Rationale: real per-symbol prices cluster near
-  // the open within the ~$6.55 band, so the dense fast path handles the vast
-  // majority of order flow; the rare far levels spill to the map cheaply.
-  // Crucially this avoids rebase thrash — a drifting price would otherwise force
-  // repeated O(band) rescans + full-band reallocations, which dominated runtime.
+  // map entry. The band is seeded once (centered on the first price seen). A
+  // price just outside a not-yet-maxed band grows the band toward it (doubling,
+  // capped at kMaxLadderTicks); a price beyond a maxed band spills to the map.
+  // Rationale: real per-symbol prices cluster near the touch within the ~$6.55
+  // band, so the dense fast path handles the vast majority of order flow; the
+  // rare far levels spill cheaply. Bounding growth by doubling-to-a-cap keeps
+  // each grow amortized (a symbol grows at most log2(cap/initial) times total)
+  // and avoids the full-band-rescan thrash an unbounded rebase-per-price caused.
   Level& level_ref_for_insert(Side side, Price price) {
     if (!seeded_) {
       base_ = price - static_cast<Price>(ladder_ticks_ / 2);

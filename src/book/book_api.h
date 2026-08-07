@@ -6,7 +6,9 @@
 // it is enforced at compile time with ZERO runtime cost (no virtual dispatch).
 // Both books implement it:
 //   - tests/ref_book.h  RefBook   — std::map, obviously correct (reference impl)
-//   - src/book/*        OrderBook — flat ladder + intrusive FIFO + pool (fast impl)
+//   - src/book/*        OrderBook — hybrid ladder (bounded dense band + std::map
+//                                   spillover) + occupancy bitmap + intrusive FIFO
+//                                   + growable pool (fast impl)
 //
 // The parser (src/itch/parser.h) is templated on a HANDLER. A book is
 // driven by translating ITCH events into the mutation calls below; the handler

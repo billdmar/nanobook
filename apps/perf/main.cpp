@@ -4,7 +4,7 @@
 // Backs the "cache-conscious" design claims with data. Runs a large book
 // workload (add/cancel/top-of-book churn) under Linux hardware performance
 // counters and reports cache-miss rate, IPC, and branch-miss rate — for the
-// flat-ladder book (v3) and the std::map reference (v1), so the cache-behavior
+// hybrid-ladder book (v3) and the std::map reference (v1), so the cache-behavior
 // difference the design is built around is visible, not asserted.
 //
 // Counters need Linux + PMU access (bare metal). On any other platform, or when
@@ -47,7 +47,7 @@ Price price_for(OrderId id) noexcept { return 100'000 + static_cast<Price>(id % 
 // Mixed steady-state churn representative of a real book: a rolling window of
 // live orders (add-new / cancel-oldest) plus the lookup/top-of-book reads that
 // dominate real usage — best_bid, best_ask, and a level_qty query each step.
-// This is the regime the flat ladder + O(1) index/top-of-book are built for.
+// This is the regime the hybrid ladder + O(1) index/top-of-book are built for.
 template <class Book>
 void churn(Book& book, std::size_t ops, std::size_t window) {
   OrderId next = 1;
@@ -131,11 +131,12 @@ int main(int argc, char** argv) {
   }
 
   constexpr std::size_t kWindow = 100'000;
-  run_labeled<OrderBook>("v3 flat-ladder book", ops, kWindow);
+  run_labeled<OrderBook>("v3 hybrid-ladder book", ops, kWindow);
   run_labeled<RefBook>("v1 std::map reference", ops, kWindow);
   std::printf(
       "\nOver a wide price range with lookup/top-of-book pressure (the regime a\n"
-      "real book runs in), the flat ladder avoids std::map's O(log P) pointer-\n"
-      "chasing tree walk; on Linux the cache-miss rate and IPC above quantify why.\n");
+      "real book runs in), the hybrid ladder's dense near-touch band avoids\n"
+      "std::map's O(log P) pointer-chasing tree walk; on Linux the cache-miss rate\n"
+      "and IPC above quantify why.\n");
   return 0;
 }

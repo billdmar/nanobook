@@ -24,9 +24,9 @@
 #include "common/types.h"
 #include "itch/itch_events.h"
 
-// The replay tool runs on the fast flat-ladder OrderBook (proven lockstep-equal
-// to RefBook over 1M+ ops). The frozen Book concept is the only surface used
-// here, so this is the sole book-type dependency.
+// The replay tool runs on the fast hybrid-ladder OrderBook (bounded dense band +
+// std::map spillover, proven lockstep-equal to RefBook over 1M+ ops). The Book
+// concept is the only surface used here, so this is the sole book-type dependency.
 #include "book/order_book.h"
 
 #include <array>

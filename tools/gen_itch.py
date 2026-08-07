@@ -388,10 +388,11 @@ def generate(symbols_n, messages_n, seed, out_path, counts_path):
         "messages_requested": messages_n,
         "total_messages": w.total,
         "by_type": dict(sorted(w.by_type.items())),
-        # Number of symbols that actually received >=1 Add — this is what a book
-        # (and the C++ golden test's symbol_count()) observes. NOT symbols_n (the
-        # requested count): if any requested symbol never gets an add they differ,
-        # and asserting against the requested count would spuriously fail.
+        # Number of symbols that still hold at least one resting order at end of
+        # generation (symbols in the resting book, plus any with live orders).
+        # This is what the C++ golden test's per-symbol book_hash sums over. NOT
+        # symbols_n (the requested count) and NOT every symbol that ever received
+        # an add — symbols whose orders were all deleted/executed away drop out.
         "distinct_symbols": len(distinct_symbols),
         "symbols_requested": symbols_n,
         "distinct_symbols_with_resting_orders": len(book),

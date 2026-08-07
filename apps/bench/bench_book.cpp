@@ -17,10 +17,15 @@
 // timing one op would measure the clock, not the op. Instead we time a BATCH of
 // kBatch ops between two now_ns() reads and record (elapsed / kBatch) as the
 // per-op sample. Each such per-op sample goes into the Histogram, so the
-// percentiles are over batch-averaged op costs. We also WARM UP first (a warmup
-// pass whose samples are discarded) so caches/branch-predictors are hot and the
-// timed region never allocates. No heap allocation happens inside any timed
-// region: books are pre-populated and inputs precomputed before timing starts.
+// percentiles are over batch-averaged op costs. A warmup pass (samples
+// discarded) primes caches/branch-predictors first. The input op-lists are
+// always precomputed, so they never cost anything at measure time. Allocation:
+// the `cancel` and `tob` benchmarks pre-populate the book before the timed loop,
+// so those loops are allocation-free; `add` and `replay` intentionally time a
+// freshly built, growing book, so their timed regions may hit the cold path
+// (pool doubles from 64, index rehashes, ladder band grows) — that growth is
+// amortized and off the steady-state loop, and the separate zero-allocation
+// guarantee is proven in tests/test_zero_alloc.cpp, not here.
 //
 // IMPORTANT: this file PRODUCES numbers at runtime; it hardcodes none. Real
 // numbers are measured on a quiesced machine. Any number printed during a
@@ -33,8 +38,8 @@
 
 // The three book designs the v1->v2->v3 story compares (PERF.md):
 //   v1 = RefBook            (std::map + std::deque + std::unordered_map)
-//   v2 = ladder+intrusive+pool with a std::unordered_map id index
-//   v3 = ladder+intrusive+pool with the flat open-addressing id index
+//   v2 = hybrid ladder+intrusive+pool with a std::unordered_map id index
+//   v3 = hybrid ladder+intrusive+pool with the flat open-addressing id index
 // Every benchmark below is templated on the book type and registered for all
 // three, so a single run prints the whole comparison table.
 #include "../../tests/ref_book.h"
@@ -204,9 +209,11 @@ void bm_tob_latency(benchmark::State& state) {
 }
 
 // --- End-to-end replay throughput (msgs/sec) --------------------------------
-// A precomputed operation stream (add / cancel / execute) is replayed against
-// one long-lived book. The op list is built ONCE before timing (no allocation
-// in the timed region) so this measures pure book-mutation throughput.
+// A precomputed operation stream (add / cancel / execute) is replayed against a
+// freshly constructed book each iteration. The op list is built ONCE before
+// timing, so the input stream costs nothing at replay time; the book's
+// pool/index/ladder still grow on the cold path during the replay (amortized).
+// This measures book-mutation throughput including that amortized growth.
 enum class Op : std::uint8_t { Add, Cancel, Execute };
 struct BookOp {
   Op op;

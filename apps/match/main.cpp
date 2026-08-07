@@ -10,7 +10,7 @@
 // engine's unit tests (tests/test_engine.cpp).
 //
 // Usage:
-//   nanobook-match [--orders N] [--seed S] [--print-trades K] [--symbols-price P]
+//   nanobook-match [--orders N] [--seed S] [--print-trades K]
 //     --orders N        number of aggressive orders to submit (default 100000).
 //     --seed S          RNG seed for reproducibility (default 1).
 //     --print-trades K  print the first K trades (default 10; 0 = none).
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
   constexpr Price kMid = 100'000;  // $10.0000
   std::uniform_int_distribution<int> off(-20, 20);   // +/- 20 ticks around mid
   std::uniform_int_distribution<int> qty(1, 500);
-  std::uniform_int_distribution<int> which(0, 99);   // order-type roll
+  std::uniform_int_distribution<int> which(0, 99);   // shared 0-99 roll: side coin-flip + order-type
 
   std::uint64_t trades = 0, shares_filled = 0, printed = 0, market_orders = 0, limit_orders = 0;
   OrderId next_id = 1;

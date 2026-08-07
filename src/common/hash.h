@@ -54,8 +54,9 @@ inline constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 }
 
 /// splitmix64 finalizer — Sebastiano Vigna's public-domain mixer. Full 64->64
-/// avalanche in three xor-shift/multiply rounds; ideal for turning dense/near-
-/// sequential OrderIds into well-spread hash-table slots.
+/// avalanche via an additive golden-ratio step, two xor-shift/multiply rounds,
+/// and a final xor-shift; ideal for turning dense/near-sequential OrderIds into
+/// well-spread hash-table slots.
 [[nodiscard]] constexpr std::uint64_t splitmix64(std::uint64_t x) noexcept {
   x += 0x9E3779B97F4A7C15ULL;
   x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
