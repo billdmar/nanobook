@@ -2,7 +2,6 @@
 build/
 out/
 
-
 # Real market data — never redistribute; synthetic + golden fixtures live in git instead
 data/*.itch50
 data/*.itch
