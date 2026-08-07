@@ -42,8 +42,9 @@ template <typename T, std::size_t Capacity>
 class SpscRing {
   static_assert(Capacity >= 2, "capacity must leave one sentinel slot");
   static_assert((Capacity & (Capacity - 1)) == 0, "capacity must be a power of two");
-  static_assert(std::is_nothrow_copy_assignable_v<T> || std::is_nothrow_move_assignable_v<T>,
-                "T assignment must be noexcept (hot path is exception-free)");
+  static_assert(std::is_nothrow_copy_assignable_v<T> && std::is_nothrow_move_assignable_v<T>,
+                "T must be nothrow copy- AND move-assignable: try_push copy-assigns a slot and "
+                "try_pop move-assigns it out, and the hot path is exception-free");
 
 public:
   SpscRing() = default;
