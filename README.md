@@ -1,4 +1,4 @@
-# nanobook
+# nanobook — a C++20 HFT order book & matching engine
 
 ![CI](https://github.com/billdmar/nanobook/actions/workflows/ci.yml/badge.svg)
 
